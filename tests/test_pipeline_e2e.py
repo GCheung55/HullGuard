@@ -1,0 +1,273 @@
+"""End-to-end pipeline, atomic I/O, CLI, and streaming memory tests (Slice 5)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tracemalloc
+from pathlib import Path
+
+import pytest
+
+from hullguard import HullGuardConfig, PipelineStatus, __version__, process_gcode_file
+from hullguard.cli import main as cli_main
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+class TestProcessGcodeFileE2E:
+    @pytest.mark.parametrize(
+        ("fixture_name", "expected_flagged", "expected_scaled", "expected_g92"),
+        [
+            ("benchy_klipper.gcode", (4, 5), 4, 0),
+            ("benchy_bambu.gcode", (2,), 2, 1),
+        ],
+    )
+    def test_in_place_apply_and_idempotent_skip(
+        self,
+        tmp_path: Path,
+        fixture_name: str,
+        expected_flagged: tuple[int, ...],
+        expected_scaled: int,
+        expected_g92: int,
+    ) -> None:
+        target = tmp_path / fixture_name
+        shutil.copyfile(FIXTURES_DIR / fixture_name, target)
+        cfg = HullGuardConfig()
+
+        first = process_gcode_file(target, cfg)
+        assert first.status is PipelineStatus.APPLIED
+        assert first.layers_flagged == expected_flagged
+        assert first.moves_flow_scaled == expected_scaled
+        assert first.g92_resyncs_emitted == expected_g92
+
+        after_first = target.read_bytes()
+        assert f"; HULLGUARD_APPLIED v{__version__} cfg={cfg.config_hash()}".encode() in after_first
+        # Zero leftover sibling temp files
+        assert [p for p in tmp_path.iterdir() if p.name.startswith(".hullguard_")] == []
+
+        second = process_gcode_file(target, cfg)
+        assert second.status is PipelineStatus.SKIPPED
+        assert "Already processed" in second.reason
+        assert target.read_bytes() == after_first
+
+    def test_output_path_preserves_input_and_writes_output(self, tmp_path: Path) -> None:
+        src = tmp_path / "in.gcode"
+        out = tmp_path / "nested" / "out.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", src)
+        orig_bytes = src.read_bytes()
+
+        res = process_gcode_file(src, HullGuardConfig(), output_path=out)
+        assert res.status is PipelineStatus.APPLIED
+        assert src.read_bytes() == orig_bytes
+        assert out.exists()
+
+        res2 = process_gcode_file(out, HullGuardConfig())
+        assert res2.status is PipelineStatus.SKIPPED
+
+    def test_preflight_and_no_change_skips(self, tmp_path: Path) -> None:
+        # 1. Disabled config skips in-place and copies verbatim in output_path mode
+        src = tmp_path / "klipper.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", src)
+        orig_bytes = src.read_bytes()
+        out_copy = tmp_path / "disabled_out.gcode"
+
+        res_disabled = process_gcode_file(src, HullGuardConfig(enabled=False))
+        assert res_disabled.status is PipelineStatus.SKIPPED
+        assert src.read_bytes() == orig_bytes
+
+        res_disabled_out = process_gcode_file(
+            src, HullGuardConfig(enabled=False), output_path=out_copy
+        )
+        assert res_disabled_out.status is PipelineStatus.SKIPPED
+        assert out_copy.read_bytes() == orig_bytes
+
+        # 2. Binary .bgcode magic header and NUL bytes
+        bgcode = tmp_path / "part.bgcode"
+        bgcode.write_bytes(b"GCDE\x01\x00\x00\x00binarypayload")
+        assert process_gcode_file(bgcode, HullGuardConfig()).status is PipelineStatus.SKIPPED
+
+        nul_file = tmp_path / "nul.gcode"
+        nul_file.write_bytes(b"G1\x00X10")
+        assert process_gcode_file(nul_file, HullGuardConfig()).status is PipelineStatus.SKIPPED
+
+        # 3. Volumetric M200 D1.75
+        vol = tmp_path / "vol.gcode"
+        vol.write_text("M200 D1.75\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+        res_vol = process_gcode_file(vol, HullGuardConfig())
+        assert res_vol.status is PipelineStatus.SKIPPED
+        assert "M200" in res_vol.reason
+
+        # 4. No layer markers
+        no_layers = tmp_path / "nolayers.gcode"
+        no_layers.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+        assert process_gcode_file(no_layers, HullGuardConfig()).status is PipelineStatus.SKIPPED
+
+        # 5. Zero transition layers and speed smoothing disabled -> untouched
+        uniform = tmp_path / "uniform.gcode"
+        uniform_txt = (
+            "M83\n;LAYER_CHANGE\n;TYPE:Outer wall\nG1 X10 Y10 E1.0 F3000\n"
+            ";LAYER_CHANGE\n;TYPE:Sparse infill\nG1 X20 Y10 E2.0\n"
+        )
+        uniform.write_text(uniform_txt, encoding="utf-8")
+        res_u = process_gcode_file(uniform, HullGuardConfig())
+        assert res_u.status is PipelineStatus.SKIPPED
+        assert uniform.read_text(encoding="utf-8") == uniform_txt
+
+        # 6. Flow attenuation disabled (or mult == 1.0) + speed smoothing disabled -> skips even with deck jump
+        res_noop = process_gcode_file(src, HullGuardConfig(solid_flow_mult=1.0))
+        assert res_noop.status is PipelineStatus.SKIPPED
+        assert src.read_bytes() == orig_bytes
+
+        # 7. UTF-8 BOM + existing sentinel -> skipped
+        bom_sent = tmp_path / "bom_sent.gcode"
+        bom_sent.write_bytes(
+            "\ufeff; generated\n; HULLGUARD_APPLIED v1.0.0 cfg=00000000\n;LAYER_CHANGE\n".encode(
+                "utf-8"
+            )
+        )
+        assert process_gcode_file(bom_sent, HullGuardConfig()).status is PipelineStatus.SKIPPED
+
+    def test_error_handling_leaves_original_intact_and_cleans_temp_files(
+        self, tmp_path: Path
+    ) -> None:
+        bad_num = tmp_path / "bad_num.gcode"
+        bad_bytes = b"M83\n;LAYER_CHANGE\n;TYPE:Internal solid infill\nG1 X10 Y10 Eabc\n"
+        bad_num.write_bytes(bad_bytes)
+        with pytest.raises(ValueError):
+            process_gcode_file(bad_num, HullGuardConfig())
+        assert bad_num.read_bytes() == bad_bytes
+        assert [p for p in tmp_path.iterdir() if p.name.startswith(".hullguard_")] == []
+
+        bad_utf8 = tmp_path / "bad_utf8.gcode"
+        bad_utf8_bytes = b"M83\n;LAYER_CHANGE\n\xff\xfe\xfd\n"
+        bad_utf8.write_bytes(bad_utf8_bytes)
+        with pytest.raises(UnicodeDecodeError):
+            process_gcode_file(bad_utf8, HullGuardConfig())
+        assert bad_utf8.read_bytes() == bad_utf8_bytes
+
+    def test_crlf_line_endings_preserved_end_to_end(self, tmp_path: Path) -> None:
+        crlf_file = tmp_path / "crlf.gcode"
+        text = (FIXTURES_DIR / "benchy_klipper.gcode").read_text(encoding="utf-8")
+        crlf_file.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+
+        res = process_gcode_file(crlf_file, HullGuardConfig())
+        assert res.status is PipelineStatus.APPLIED
+        raw = crlf_file.read_bytes()
+        assert b"\r\n" in raw
+        assert b"\n" not in raw.replace(b"\r\n", b"")
+
+
+class TestCli:
+    def test_positional_in_place_mode(self, tmp_path: Path) -> None:
+        target = tmp_path / "pos.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+        rc = cli_main([str(target), "--verify-idempotent"])
+        assert rc == 0
+        assert process_gcode_file(target, HullGuardConfig()).status is PipelineStatus.SKIPPED
+
+    def test_in_out_verify_idempotent_for_applied_and_skipped(self, tmp_path: Path) -> None:
+        out1 = tmp_path / "out_applied.gcode"
+        rc1 = cli_main(
+            [
+                "--in",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--out",
+                str(out1),
+                "--verify-idempotent",
+            ]
+        )
+        assert rc1 == 0
+        assert out1.exists()
+
+        # Skipped input copied to --out and verified idempotent
+        skipped_in = tmp_path / "plain.gcode"
+        skipped_in.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+        out2 = tmp_path / "out_skipped.gcode"
+        rc2 = cli_main(["--in", str(skipped_in), "--out", str(out2), "--verify-idempotent"])
+        assert rc2 == 0
+        assert out2.read_text(encoding="utf-8") == "M83\nG1 X10 Y10 E1.0\n"
+
+    def test_config_and_cli_overrides_via_subprocess(self, tmp_path: Path) -> None:
+        target = tmp_path / "cli_sub.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+        cfg_file = tmp_path / "cfg.json"
+        cfg_file.write_text(json.dumps({"propagate_layers": 0}), encoding="utf-8")
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "hullguard.cli",
+                "--in",
+                str(target),
+                "--in-place",
+                "--config",
+                str(cfg_file),
+                "--enable-speed-smoothing",
+                "--solid-flow-mult",
+                "0.90",
+                "--verify-idempotent",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0
+        assert "applied" in proc.stdout
+        assert "flagged=[4]" in proc.stdout
+        assert "capped=4" in proc.stdout
+
+    @pytest.mark.parametrize(
+        "bad_argv",
+        [
+            [],
+            ["file.gcode", "--in-place"],
+            ["file.gcode", "--in", "a.gcode", "--out", "b.gcode"],
+            ["--in", "a.gcode"],
+            ["--in", "a.gcode", "--out", "b.gcode", "--in-place"],
+            ["--out", "b.gcode"],
+        ],
+    )
+    def test_invalid_cli_flags_return_exit_code_2(self, bad_argv: list[str]) -> None:
+        assert cli_main(bad_argv) == 2
+
+    def test_runtime_errors_return_exit_code_1(self, tmp_path: Path) -> None:
+        assert cli_main([str(tmp_path / "missing.gcode")]) == 1
+
+        bad_cfg = tmp_path / "bad_cfg.json"
+        bad_cfg.write_text("[]", encoding="utf-8")
+        target = tmp_path / "ok.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+        assert cli_main(["--in", str(target), "--in-place", "--config", str(bad_cfg)]) == 1
+
+        bad_gcode = tmp_path / "bad.gcode"
+        bad_gcode.write_text("M83\n;LAYER_CHANGE\nG1 X10 Ebad\n", encoding="utf-8")
+        assert cli_main([str(bad_gcode)]) == 1
+
+
+class TestStreamingMemory:
+    def test_streaming_memory_under_50mb_ceiling(self, tmp_path: Path) -> None:
+        large_file = tmp_path / "large.gcode"
+        with large_file.open("w", encoding="utf-8") as fh:
+            fh.write("M83\nG92 E0\n")
+            # Layer 0..19 sparse, Layer 20..21 solid transition, 15,000+ lines total
+            for layer in range(25):
+                fh.write(f";LAYER_CHANGE\n;Z:{(layer + 1) * 0.2:.2f}\n;HEIGHT:0.2\n")
+                ftype = "Internal solid infill" if layer >= 20 else "Sparse infill"
+                fh.write(f";TYPE:{ftype}\n")
+                for step in range(600):
+                    fh.write(f"G1 X{(step % 50) + 1:.1f} Y{(step // 50) + 1:.1f} E0.10000 F4200\n")
+
+        tracemalloc.start()
+        try:
+            res = process_gcode_file(large_file, HullGuardConfig())
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert res.status is PipelineStatus.APPLIED
+        assert res.layers_flagged == (20, 21)
+        assert peak < 50 * 1024 * 1024

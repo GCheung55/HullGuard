@@ -1,0 +1,142 @@
+"""Standalone headless CLI and post-processing script entrypoint for HullGuard."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from hullguard.config import HullGuardConfig
+from hullguard.models import PipelineStatus
+from hullguard.pipeline import process_gcode_file
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser for `python -m hullguard.cli`."""
+    parser = argparse.ArgumentParser(
+        prog="hullguard.cli",
+        description="Post-process OrcaSlicer G-code to mitigate the Benchy hull line.",
+    )
+    parser.add_argument(
+        "gcode_path",
+        nargs="?",
+        default=None,
+        help="Input G-code path for in-place processing (post-processing script mode).",
+    )
+    parser.add_argument(
+        "--in",
+        dest="input_path",
+        default=None,
+        help="Input G-code file path.",
+    )
+    parser.add_argument(
+        "--out",
+        dest="output_path",
+        default=None,
+        help="Output G-code file path (requires --in).",
+    )
+    parser.add_argument(
+        "--in-place",
+        action="store_true",
+        help="Modify --in file atomically in place.",
+    )
+    parser.add_argument(
+        "--config",
+        dest="config_path",
+        default=None,
+        help="Optional JSON configuration file overriding HullGuardConfig defaults.",
+    )
+    parser.add_argument(
+        "--enable-speed-smoothing",
+        action="store_true",
+        help="Enable opt-in downward-only outer-wall Z speed smoothing.",
+    )
+    parser.add_argument(
+        "--solid-flow-mult",
+        type=float,
+        default=None,
+        help="Override solid_flow_mult multiplier [0.75, 1.00].",
+    )
+    parser.add_argument(
+        "--verify-idempotent",
+        action="store_true",
+        help="Re-run HullGuard on the output and verify SKIPPED + byte-for-byte identity.",
+    )
+    return parser
+
+
+def _resolve_io_paths(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> tuple[Path, Path | None]:
+    if args.gcode_path is not None:
+        if args.input_path is not None or args.output_path is not None or args.in_place:
+            parser.error(
+                "Positional gcode_path cannot be combined with --in, --out, or --in-place"
+            )
+        return Path(args.gcode_path), None
+
+    if args.input_path is None:
+        parser.error("Provide either positional gcode_path or --in <input.gcode>")
+
+    has_out = args.output_path is not None
+    if has_out == args.in_place:
+        parser.error("Specify exactly one of --out <output.gcode> or --in-place with --in")
+
+    return Path(args.input_path), (Path(args.output_path) if has_out else None)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint returning process exit code (0=ok, 1=runtime error, 2=CLI error)."""
+    parser = build_parser()
+    try:
+        args = parser.parse_args(list(argv) if argv is not None else None)
+        in_path, out_path = _resolve_io_paths(parser, args)
+    except SystemExit as exc:
+        code = exc.code
+        return code if isinstance(code, int) else (0 if code is None else 2)
+
+    try:
+        raw_cfg: dict[str, Any] = {}
+        if args.config_path is not None:
+            parsed_json = json.loads(Path(args.config_path).read_text(encoding="utf-8"))
+            if not isinstance(parsed_json, dict):
+                raise ValueError("Configuration JSON file must contain a top-level object")
+            raw_cfg.update(parsed_json)
+
+        if args.enable_speed_smoothing:
+            raw_cfg["enable_speed_smoothing"] = True
+        if args.solid_flow_mult is not None:
+            raw_cfg["solid_flow_mult"] = args.solid_flow_mult
+
+        cfg = HullGuardConfig.from_mapping(raw_cfg)
+        result = process_gcode_file(in_path, cfg, output_path=out_path)
+
+        if args.verify_idempotent:
+            verify_target = out_path if out_path is not None else in_path
+            before = verify_target.read_bytes()
+            second = process_gcode_file(verify_target, cfg)
+            after = verify_target.read_bytes()
+            if second.status is not PipelineStatus.SKIPPED or before != after:
+                print(
+                    f"Idempotency verification failed: second run returned {second.status.value}",
+                    file=sys.stderr,
+                )
+                return 1
+
+        print(
+            f"hullguard: {result.status.value} ({result.reason}) "
+            f"layers={result.layers_analyzed} flagged={list(result.layers_flagged)} "
+            f"scaled={result.moves_flow_scaled} capped={result.moves_speed_capped} "
+            f"g92={result.g92_resyncs_emitted}"
+        )
+        return 0
+    except (ValueError, UnicodeDecodeError, OSError) as exc:
+        print(f"hullguard error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
