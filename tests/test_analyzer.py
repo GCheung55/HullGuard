@@ -1,0 +1,283 @@
+"""Unit tests for HullGuard Slice 2: G-code lexer and Pass-1 streaming analyzer."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from hullguard import (
+    HullGuardConfig,
+    analyze_stream,
+    parse_line,
+    weighted_median,
+)
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+class TestParseLine:
+    def test_motion_opcodes_zero_padding_case_and_line_numbers(self) -> None:
+        p0 = parse_line("N10 g00 X10.5 y-2.25 F6000*42 ; travel\r\n")
+        assert p0.command == "G0"
+        assert p0.params == {"X": 10.5, "Y": -2.25, "F": 6000.0}
+        assert p0.comment == "; travel"
+        assert p0.newline == "\r\n"
+
+        p1 = parse_line("g01 X10 Y20 E.5\n")
+        assert p1.command == "G1"
+        assert p1.params == {"X": 10.0, "Y": 20.0, "E": 0.5}
+        assert p1.newline == "\n"
+
+        p2 = parse_line("G02 X0 Y0 I-5 J0 E-.5")
+        assert p2.command == "G2"
+        assert p2.params == {"X": 0.0, "Y": 0.0, "I": -5.0, "J": 0.0, "E": -0.5}
+        assert p2.newline == ""
+
+        p3 = parse_line("G03 X5 Y5 R2.5 E1.0")
+        assert p3.command == "G3"
+        assert p3.params["R"] == 2.5
+
+    def test_mode_and_toolchange_opcodes(self) -> None:
+        assert parse_line("m082\n").command == "M82"
+        assert parse_line("M083\n").command == "M83"
+        assert parse_line("G090\n").command == "G90"
+        assert parse_line("g091\n").command == "G91"
+        assert parse_line("G092 E12.5 X0 Y0\n").command == "G92"
+        assert parse_line("M0200 D1.75\n").command == "M200"
+        assert parse_line("t1 ; select tool 1\n").command == "T1"
+        assert parse_line("T-1 ; unload\n").command is None
+
+        m104 = parse_line("M104 S210 T1\n")
+        assert m104.command == "M104"
+        assert m104.params == {}
+
+    @pytest.mark.parametrize(
+        "bad_line",
+        [
+            "G1 X10 Eabc\n",
+            "G1 X10 Enan\n",
+            "G1 X10 Einf\n",
+            "G1 X10 E-inf\n",
+            "G1 X10 E\n",
+            "G92 123\n",
+            "M200 Dbad\n",
+        ],
+    )
+    def test_malformed_numeric_tokens_raise_value_error(self, bad_line: str) -> None:
+        with pytest.raises(ValueError):
+            parse_line(bad_line)
+
+    def test_klipper_and_bambu_comment_directives(self) -> None:
+        assert parse_line(";LAYER_CHANGE\n").is_layer_change is True
+        assert parse_line("; CHANGE_LAYER\n").is_layer_change is True
+        assert parse_line(";Z:1.2\n").z_height == 1.2
+        assert parse_line("; Z_HEIGHT: 0.45\n").z_height == 0.45
+        assert parse_line(";HEIGHT:0.2\n").layer_height == 0.2
+        assert parse_line("; LAYER_HEIGHT: 0.16\n").layer_height == 0.16
+        assert parse_line(";TYPE:Internal solid infill\n").feature_type == "Internal solid infill"
+        assert parse_line("; FEATURE: Outer wall  \n").feature_type == "Outer wall"
+        assert parse_line(";WIPE_START\n").is_boundary_reset is True
+        assert parse_line("; WIPE_END\n").is_boundary_reset is True
+        assert parse_line("; CP TOOLCHANGE START\n").is_boundary_reset is True
+        assert parse_line("; EXECUTABLE_BLOCK_END\n").is_boundary_reset is True
+        assert parse_line("; HEADER_BLOCK_END\n").is_header_block_end is True
+        assert parse_line("; HULLGUARD_APPLIED v1.0.0 cfg=deadbeef\n").is_sentinel is True
+        assert parse_line("; THUMBNAIL_BLOCK_START\n").is_thumbnail_start is True
+        assert parse_line("; thumbnail begin 16x16 64\n").is_thumbnail_start is True
+        assert parse_line("; THUMBNAIL_BLOCK_END\n").is_thumbnail_end is True
+        assert parse_line("; thumbnail end\n").is_thumbnail_end is True
+
+
+class TestWeightedMedian:
+    def test_empty_and_zero_weight(self) -> None:
+        assert weighted_median([]) is None
+        assert weighted_median([(3000.0, 0.0), (6000.0, -1.0)]) is None
+
+    def test_single_sample(self) -> None:
+        assert weighted_median([(2400.0, 1.5)]) == 2400.0
+
+    def test_heavy_fast_segment_beats_many_tiny_slow_segments(self) -> None:
+        # 10 tiny slow corner segments totaling 1.0 mm vs 2 straight walls totaling 4.0 mm
+        samples = [(1200.0, 0.1)] * 10 + [(6000.0, 2.0), (6000.0, 2.0)]
+        assert weighted_median(samples) == 6000.0
+
+    def test_exact_half_tie_break(self) -> None:
+        assert weighted_median([(1200.0, 2.0), (6000.0, 2.0)]) == 1200.0
+
+
+class TestAnalyzeStreamFixtures:
+    def test_klipper_fixture_statistics(self) -> None:
+        cfg = HullGuardConfig()
+        with (FIXTURES_DIR / "benchy_klipper.gcode").open(encoding="utf-8") as fh:
+            stats, skip_reason = analyze_stream(fh, cfg)
+
+        assert skip_reason is None
+        assert len(stats) == 6
+
+        # Layer 0: Bottom surface + Outer wall at F1800
+        l0 = stats[0]
+        assert l0.index == 0
+        assert l0.z_height == pytest.approx(0.2)
+        assert l0.layer_height == pytest.approx(0.2)
+        assert l0.solid_infill_e == pytest.approx(0.0)
+        assert l0.total_solid_e == pytest.approx(20.0)
+        assert l0.outer_wall_nominal_f == pytest.approx(1800.0)
+
+        # Layer 1: bottom shell Internal solid infill (24.0), G2 arc included in Outer wall
+        l1 = stats[1]
+        assert l1.solid_infill_e == pytest.approx(24.0)
+        assert l1.total_solid_e == pytest.approx(24.0)
+        assert l1.outer_wall_nominal_f == pytest.approx(4800.0)
+
+        # Layer 2: Sparse infill (4.0) ignores pure retraction, deretraction, stationary prime, and wipe
+        # Outer wall weighted median picks F6000 (4.0 mm) over two F1200 tiny corners (0.2 mm)
+        l2 = stats[2]
+        assert l2.sparse_infill_e == pytest.approx(4.0)
+        assert l2.solid_infill_e == pytest.approx(0.0)
+        assert l2.outer_wall_nominal_f == pytest.approx(6000.0)
+
+        # Layer 3: Internal bridge (8.0) + Sparse infill (2.0); total_solid_e MUST exclude bridge
+        l3 = stats[3]
+        assert l3.bridge_e == pytest.approx(8.0)
+        assert l3.sparse_infill_e == pytest.approx(2.0)
+        assert l3.total_solid_e == pytest.approx(0.0)
+
+        # Layer 4: Deck jump Internal solid infill (24.0) + Top surface (5.0) => total_solid_e = 29.0
+        l4 = stats[4]
+        assert l4.solid_infill_e == pytest.approx(24.0)
+        assert l4.total_solid_e == pytest.approx(29.0)
+        assert l4.outer_wall_nominal_f == pytest.approx(2400.0)
+
+        # Layer 5: Propagated Internal solid infill (20.0)
+        l5 = stats[5]
+        assert l5.solid_infill_e == pytest.approx(20.0)
+        assert l5.outer_wall_nominal_f == pytest.approx(6000.0)
+
+    def test_bambu_fixture_statistics(self) -> None:
+        cfg = HullGuardConfig()
+        with (FIXTURES_DIR / "benchy_bambu.gcode").open(encoding="utf-8") as fh:
+            stats, skip_reason = analyze_stream(fh, cfg)
+
+        assert skip_reason is None
+        assert len(stats) == 3
+
+        # Layer 0: M82 Bottom surface E 1.2 -> 21.2 = 20.0
+        assert stats[0].solid_infill_e == pytest.approx(0.0)
+        assert stats[0].total_solid_e == pytest.approx(20.0)
+        assert stats[0].outer_wall_nominal_f == pytest.approx(1800.0)
+
+        # Layer 1: Outer wall G3 arc (1.5 + 2.5), Sparse infill (4.0), G92 E12.5 + G92 X0 Y0 + T1 Prime tower (4.0 ignored)
+        assert stats[1].sparse_infill_e == pytest.approx(4.0)
+        assert stats[1].solid_infill_e == pytest.approx(0.0)
+        assert stats[1].outer_wall_nominal_f == pytest.approx(4800.0)
+
+        # Layer 2: M82 continues cleanly after G92 E12.5: Internal solid infill 24.0 + Top surface 4.0 = 28.0
+        assert stats[2].solid_infill_e == pytest.approx(24.0)
+        assert stats[2].total_solid_e == pytest.approx(28.0)
+        assert stats[2].outer_wall_nominal_f == pytest.approx(4800.0)
+
+
+class TestAnalyzeStreamEdgeCases:
+    def test_header_m83_and_bom_handling(self) -> None:
+        lines = [
+            "\ufeff; start\n",
+            "M83\n",
+            "G1 F3600\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E5.0\n",
+            "G1 X20 Y10 E5.0\n",
+        ]
+        stats, reason = analyze_stream(lines, HullGuardConfig())
+        assert reason is None
+        assert len(stats) == 1
+        assert stats[0].solid_infill_e == pytest.approx(10.0)
+
+    def test_marlin_g91_without_explicit_m82_m83_and_g91_xyz_under_m82(self) -> None:
+        # Without explicit M82/M83, G91 switches both XYZ and E to relative; G90 switches back
+        marlin_lines = [
+            "G91\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X5 Y0 E3.0 F3000\n",
+            "G1 X5 Y0 E3.0\n",
+            "G1 X0 Y0 E2.0\n",  # zero relative XY delta -> excluded!
+            "G90\n",
+            "G1 X20 Y0 E5.0\n",  # absolute E: delta = 5.0 - (3+3+2=8)? Wait, test explicit M82 below
+        ]
+        stats, _ = analyze_stream(marlin_lines, HullGuardConfig())
+        assert stats[0].solid_infill_e == pytest.approx(6.0)
+
+        # With explicit M82, G91 makes XYZ relative while E stays absolute
+        m82_lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E2.0 F3000\n",
+            "G91\n",
+            "G1 X5 Y0 E5.0\n",  # relative X=5 -> moves! absolute E delta = 3.0
+            "G1 X0 Y0 E7.0\n",  # relative X=0,Y=0 -> stationary! delta=2.0 excluded, in_e=7.0
+            "G90\n",
+            "G1 X25 Y10 E10.0\n",  # cur_x was 15, now 25 -> moves! delta = 3.0
+        ]
+        stats2, _ = analyze_stream(m82_lines, HullGuardConfig())
+        assert stats2[0].solid_infill_e == pytest.approx(8.0)
+
+    def test_g92_without_e_does_not_reset_e_but_updates_xy(self) -> None:
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E5.0 F3000\n",
+            "G92 X0 Y0\n",  # resets XY to (0, 0), keeps in_e == 5.0
+            "G1 X0 Y0 E7.0\n",  # stationary at (0, 0) -> excluded, in_e becomes 7.0
+            "G1 X10 Y0 E11.0\n",  # moves to (10, 0), delta = 11.0 - 7.0 = 4.0
+        ]
+        stats, _ = analyze_stream(lines, HullGuardConfig())
+        assert stats[0].solid_infill_e == pytest.approx(9.0)
+
+    def test_full_circle_arc_qualifies_without_xy_delta(self) -> None:
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X10 Y10 F4800\n",
+            "G2 X10 Y10 I5 J0 E3.0\n",  # full circle returning to same X,Y
+        ]
+        stats, _ = analyze_stream(lines, HullGuardConfig())
+        assert stats[0].outer_wall_nominal_f == pytest.approx(4800.0)
+
+    def test_boundary_resets_clear_feature_type(self) -> None:
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E4.0 F3000\n",
+            "; CP TOOLCHANGE START\n",
+            "G1 X50 Y50 E10.0\n",  # must not inherit Internal solid infill
+            ";TYPE:Internal solid infill\n",
+            "G1 X20 Y20 E2.0\n",
+            "; EXECUTABLE_BLOCK_END\n",
+            "G1 X0 Y0 E5.0\n",  # must not inherit Internal solid infill
+        ]
+        stats, _ = analyze_stream(lines, HullGuardConfig())
+        assert stats[0].solid_infill_e == pytest.approx(6.0)
+
+    def test_m200_volumetric_detection(self) -> None:
+        skip_lines = ["M200 D1.75\n", ";LAYER_CHANGE\n", "G1 X10 Y10 E1.0\n"]
+        stats, reason = analyze_stream(skip_lines, HullGuardConfig())
+        assert stats == []
+        assert reason is not None and "M200" in reason
+
+        ok_lines = ["M200 D0\n", "M83\n", ";LAYER_CHANGE\n", ";TYPE:Internal solid infill\n", "G1 X10 Y10 E2.0\n"]
+        stats_ok, reason_ok = analyze_stream(ok_lines, HullGuardConfig())
+        assert reason_ok is None
+        assert stats_ok[0].solid_infill_e == pytest.approx(2.0)
+
+    def test_no_layer_markers_returns_empty_stats(self) -> None:
+        stats, reason = analyze_stream(["M83\n", "G1 X10 Y10 E1.0\n"], HullGuardConfig())
+        assert reason is None
+        assert stats == []
