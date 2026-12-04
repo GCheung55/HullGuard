@@ -11,6 +11,7 @@ from hullguard.models import (
     RewriteState,
 )
 from hullguard.parser import ParsedLine, parse_line
+from hullguard.rewriter import rewrite_stream
 from hullguard.solver import (
     compute_smoothed_outer_feeds,
     detect_transition_layers,
@@ -34,5 +35,6 @@ __all__ = [
     "detect_transition_layers",
     "parse_line",
     "partition_z_segments",
+    "rewrite_stream",
     "weighted_median",
 ]
