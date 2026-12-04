@@ -9,9 +9,16 @@ description = "OrcaSlicer G-code post-processing plugin and CLI mitigating the F
 requires-python = ">=3.12"
 dependencies = []
 authors = [{ name = "Garrick Cheung" }]
+keywords = ["orcaslicer", "3d-printing", "gcode", "benchy", "plugin"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "build>=1.2"]
+
+[project.scripts]
+hullguard = "hullguard.cli:main"
+
+[project.urls]
+Repository = "https://github.com/GCheung55/HullGuard"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hullguard"]

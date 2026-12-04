@@ -1,0 +1,300 @@
+"""Unit and integration tests for Slice 6: OrcaSlicer plugin adapter & packaging."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import shutil
+import sys
+import tempfile
+import types
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+@dataclass
+class _FakeResult:
+    kind: str
+    message: str = ""
+    error_code: Any = None
+
+
+class _FakeStep(Enum):
+    psInfill = "psInfill"
+    psGCodePostProcess = "psGCodePostProcess"
+
+
+class _FakePluginResult(Enum):
+    RecoverableError = "RecoverableError"
+
+
+@pytest.fixture()
+def mock_orca(monkeypatch: pytest.MonkeyPatch) -> types.SimpleNamespace:
+    """Install a synthetic `orca` + `orca.slicing` host bridge for testing."""
+    registered_plugins: list[type[Any]] = []
+    registered_capabilities: list[type[Any]] = []
+
+    class _Base:
+        pass
+
+    class _SlicingPipelineCapabilityBase:
+        def __init__(self, raw_config: Any = "{}") -> None:
+            self._raw_config = raw_config
+
+        def get_config(self) -> Any:
+            return self._raw_config
+
+    class _ExecutionResult:
+        @staticmethod
+        def success(msg: str = "") -> _FakeResult:
+            return _FakeResult(kind="success", message=msg)
+
+        @staticmethod
+        def skipped(reason: str) -> _FakeResult:
+            return _FakeResult(kind="skipped", message=reason)
+
+        @staticmethod
+        def failure(error_code: Any, msg: str) -> _FakeResult:
+            return _FakeResult(kind="failure", message=msg, error_code=error_code)
+
+    class _SlicingPipelineContext:
+        def __init__(self, step: _FakeStep, gcode_path: Any) -> None:
+            self.step = step
+            self.gcode_path = gcode_path
+
+    def _plugin_decorator(cls: type[Any]) -> type[Any]:
+        registered_plugins.append(cls)
+        return cls
+
+    def _register_capability(cap_cls: type[Any]) -> None:
+        registered_capabilities.append(cap_cls)
+
+    slicing_mod = types.ModuleType("orca.slicing")
+    slicing_mod.Step = _FakeStep  # type: ignore[attr-defined]
+    slicing_mod.SlicingPipelineCapabilityBase = _SlicingPipelineCapabilityBase  # type: ignore[attr-defined]
+    slicing_mod.SlicingPipelineContext = _SlicingPipelineContext  # type: ignore[attr-defined]
+
+    orca_mod = types.ModuleType("orca")
+    orca_mod.base = _Base  # type: ignore[attr-defined]
+    orca_mod.plugin = _plugin_decorator  # type: ignore[attr-defined]
+    orca_mod.register_capability = _register_capability  # type: ignore[attr-defined]
+    orca_mod.ExecutionResult = _ExecutionResult  # type: ignore[attr-defined]
+    orca_mod.PluginResult = _FakePluginResult  # type: ignore[attr-defined]
+    orca_mod.slicing = slicing_mod  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "orca", orca_mod)
+    monkeypatch.setitem(sys.modules, "orca.slicing", slicing_mod)
+    sys.modules.pop("hullguard.orca_plugin", None)
+
+    import hullguard
+
+    importlib.reload(hullguard)
+    plugin_mod = importlib.import_module("hullguard.orca_plugin")
+
+    yield types.SimpleNamespace(
+        orca=orca_mod,
+        slicing=slicing_mod,
+        hullguard=hullguard,
+        plugin_mod=plugin_mod,
+        registered_plugins=registered_plugins,
+        registered_capabilities=registered_capabilities,
+        Context=_SlicingPipelineContext,
+    )
+
+    sys.modules.pop("hullguard.orca_plugin", None)
+
+
+def test_headless_isolation_without_orca() -> None:
+    # Core modules must never require `orca`
+    core_modules = [
+        "hullguard.models",
+        "hullguard.config",
+        "hullguard.parser",
+        "hullguard.analyzer",
+        "hullguard.solver",
+        "hullguard.rewriter",
+        "hullguard.pipeline",
+        "hullguard.cli",
+    ]
+    for mod in core_modules:
+        assert mod in sys.modules or importlib.import_module(mod) is not None
+
+
+def test_plugin_registration_and_top_level_exports(
+    mock_orca: types.SimpleNamespace,
+) -> None:
+    plugin_cls = mock_orca.hullguard.HullGuardPlugin
+    cap_cls = mock_orca.hullguard.HullGuardCapability
+
+    assert plugin_cls in mock_orca.registered_plugins
+    plugin_cls().register_capabilities()
+    assert cap_cls in mock_orca.registered_capabilities
+
+    cap = cap_cls()
+    name = cap.get_name()
+    assert name == "HullGuard"
+    assert ";" not in name
+
+    defaults = cap.get_default_config()
+    assert json.loads(json.dumps(defaults)) == defaults
+    assert defaults["enable_speed_smoothing"] is False
+    assert defaults["m82_resync_mode"] == "local_g92"
+
+
+def test_non_target_step_is_noop(mock_orca: types.SimpleNamespace, tmp_path: Path) -> None:
+    cap = mock_orca.plugin_mod.HullGuardCapability()
+    missing_path = tmp_path / "does_not_exist.gcode"
+    ctx = mock_orca.Context(_FakeStep.psInfill, str(missing_path))
+
+    res = cap.execute(ctx)
+    assert res.kind == "success"
+    assert res.message == ""
+
+
+@pytest.mark.parametrize("fixture_name", ["benchy_klipper.gcode", "benchy_bambu.gcode"])
+def test_execute_postprocess_and_idempotency(
+    mock_orca: types.SimpleNamespace, tmp_path: Path, fixture_name: str
+) -> None:
+    target = tmp_path / fixture_name
+    shutil.copyfile(FIXTURES_DIR / fixture_name, target)
+    cap = mock_orca.plugin_mod.HullGuardCapability()
+    ctx = mock_orca.Context(_FakeStep.psGCodePostProcess, str(target))
+
+    first = cap.execute(ctx)
+    assert first.kind == "success"
+    assert "HullGuard applied" in first.message
+    snapshot = target.read_bytes()
+
+    second = cap.execute(ctx)
+    assert second.kind == "skipped"
+    assert "Already processed" in second.message
+    assert target.read_bytes() == snapshot
+
+
+def test_config_resolution_overrides_empty_and_disabled(
+    mock_orca: types.SimpleNamespace, tmp_path: Path
+) -> None:
+    target = tmp_path / "klipper.gcode"
+    shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+
+    cap_cls = mock_orca.plugin_mod.HullGuardCapability
+    # Custom override enables speed smoothing, adjusts multiplier, and limits propagation
+    cap_override = cap_cls(
+        json.dumps(
+            {
+                "enable_speed_smoothing": True,
+                "solid_flow_mult": 0.90,
+                "propagate_layers": 0,
+            }
+        )
+    )
+    res = cap_override.execute(
+        mock_orca.Context(_FakeStep.psGCodePostProcess, str(target))
+    )
+    assert res.kind == "success"
+    assert "flagged=[4]" in res.message
+    assert "capped=4" in res.message
+
+    # Empty, whitespace, and None get_config() fall back to defaults
+    for raw_empty in ("", "   ", None):
+        target2 = tmp_path / f"empty_{id(raw_empty)}.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target2)
+        res_empty = cap_cls(raw_empty).execute(
+            mock_orca.Context(_FakeStep.psGCodePostProcess, str(target2))
+        )
+        assert res_empty.kind == "success"
+        assert "flagged=[4, 5]" in res_empty.message
+
+    # Disabled config skips cleanly leaving file untouched
+    target3 = tmp_path / "disabled.gcode"
+    shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target3)
+    orig = target3.read_bytes()
+    res_dis = cap_cls(json.dumps({"enabled": False})).execute(
+        mock_orca.Context(_FakeStep.psGCodePostProcess, str(target3))
+    )
+    assert res_dis.kind == "skipped"
+    assert target3.read_bytes() == orig
+
+
+def test_binary_bgcode_skipped_not_failure(
+    mock_orca: types.SimpleNamespace, tmp_path: Path
+) -> None:
+    bgcode = tmp_path / "model.bgcode"
+    bgcode.write_bytes(b"GCDE\x01\x00\x00\x00data")
+    cap = mock_orca.plugin_mod.HullGuardCapability()
+    res = cap.execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(bgcode)))
+    assert res.kind == "skipped"
+
+
+@pytest.mark.parametrize(
+    "bad_raw_cfg",
+    [
+        "{bad json",
+        "[]",
+        "123",
+        json.dumps({"min_solid_e_mm": "15"}),
+        json.dumps({"solid_flow_mult": 0.5}),
+        json.dumps({"unknown_key": True}),
+        ["not", "a", "string"],
+    ],
+)
+def test_bad_plugin_config_returns_recoverable_error(
+    mock_orca: types.SimpleNamespace, tmp_path: Path, bad_raw_cfg: Any
+) -> None:
+    target = tmp_path / "ok.gcode"
+    shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+    orig = target.read_bytes()
+
+    cap = mock_orca.plugin_mod.HullGuardCapability(bad_raw_cfg)
+    res = cap.execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(target)))
+    assert res.kind == "failure"
+    assert res.error_code is _FakePluginResult.RecoverableError
+    assert target.read_bytes() == orig
+
+
+def test_runtime_errors_and_sandbox_permission_error_return_recoverable_error(
+    mock_orca: types.SimpleNamespace,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = mock_orca.plugin_mod.HullGuardCapability()
+
+    # 1. Malformed G-code
+    bad_gcode = tmp_path / "bad.gcode"
+    bad_bytes = b"M83\n;LAYER_CHANGE\n;TYPE:Internal solid infill\nG1 X10 Y10 Eabc\n"
+    bad_gcode.write_bytes(bad_bytes)
+    res_bad = cap.execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(bad_gcode)))
+    assert res_bad.kind == "failure"
+    assert res_bad.error_code is _FakePluginResult.RecoverableError
+    assert bad_gcode.read_bytes() == bad_bytes
+
+    # 2. Missing / invalid ctx.gcode_path
+    res_empty_path = cap.execute(mock_orca.Context(_FakeStep.psGCodePostProcess, ""))
+    assert res_empty_path.kind == "failure"
+    assert res_empty_path.error_code is _FakePluginResult.RecoverableError
+
+    res_missing_file = cap.execute(
+        mock_orca.Context(_FakeStep.psGCodePostProcess, str(tmp_path / "missing.gcode"))
+    )
+    assert res_missing_file.kind == "failure"
+    assert res_missing_file.error_code is _FakePluginResult.RecoverableError
+
+    # 3. Simulated PluginAuditManager PermissionError on sibling temp file creation
+    valid = tmp_path / "sandboxed.gcode"
+    shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", valid)
+    orig = valid.read_bytes()
+
+    def _deny_tmp(*args: Any, **kwargs: Any) -> Any:
+        raise PermissionError("PluginAuditManager blocked sibling temp file")
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", _deny_tmp)
+    res_perm = cap.execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(valid)))
+    assert res_perm.kind == "failure"
+    assert res_perm.error_code is _FakePluginResult.RecoverableError
+    assert valid.read_bytes() == orig

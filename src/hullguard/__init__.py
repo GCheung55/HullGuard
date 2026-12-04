@@ -40,3 +40,10 @@ __all__ = [
     "rewrite_stream",
     "weighted_median",
 ]
+
+try:
+    from hullguard.orca_plugin import HullGuardCapability, HullGuardPlugin
+except ImportError:  # pragma: no cover - headless CLI/test mode without OrcaSlicer host
+    pass
+else:
+    __all__.extend(["HullGuardCapability", "HullGuardPlugin"])
