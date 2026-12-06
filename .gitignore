@@ -5,3 +5,7 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+.DS_Store
+/*.gcode
+*.3mf
+*.stl

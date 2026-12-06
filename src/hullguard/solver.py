@@ -57,8 +57,14 @@ def detect_transition_layers(
                 prev_idx = i - 1
             elif (
                 i >= 2
-                and seg[i - 1].bridge_e > 0.0
                 and seg[i - 2].sparse_infill_e >= cfg.min_prev_sparse_e_mm
+                and (
+                    seg[i - 1].bridge_e > 0.0
+                    or (
+                        seg[i - 1].sparse_infill_e < cfg.min_prev_sparse_e_mm
+                        and seg[i - 1].total_solid_e < cfg.min_solid_e_mm
+                    )
+                )
             ):
                 prev_idx = i - 2
             else:
@@ -77,6 +83,8 @@ def detect_transition_layers(
 
         # Non-cascading propagation over frozen primary trigger indices
         for i in primary:
+            if cfg.attenuate_transition_bridges and seg[i - 1].internal_bridge_e > 0.0:
+                flagged.add(seg[i - 1].index)
             flagged.add(seg[i].index)
             for offset in range(1, cfg.propagate_layers + 1):
                 target_idx = i + offset

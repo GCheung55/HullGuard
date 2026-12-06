@@ -14,8 +14,10 @@ _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
 _Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({_FLOAT_RE_STR})")
 _LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({_FLOAT_RE_STR})")
 _FEATURE_TYPE_RE = re.compile(r"^;\s*(?:TYPE|FEATURE)\s*:\s*(.+?)\s*$")
+_WIPE_START_RE = re.compile(r"^;\s*WIPE_START\b")
+_WIPE_END_RE = re.compile(r"^;\s*WIPE_END\b")
 _BOUNDARY_RESET_RE = re.compile(
-    r"^;\s*(?:WIPE_START|WIPE_END|CP TOOLCHANGE START|EXECUTABLE_BLOCK_END)\b"
+    r"^;\s*(?:CP TOOLCHANGE START|EXECUTABLE_BLOCK_END)\b"
 )
 _THUMBNAIL_START_RE = re.compile(r"^;\s*(?:THUMBNAIL_BLOCK_START|thumbnail begin)\b")
 _THUMBNAIL_END_RE = re.compile(r"^;\s*(?:THUMBNAIL_BLOCK_END|thumbnail end)\b")
@@ -44,6 +46,8 @@ class ParsedLine:
     z_height: float | None = None
     layer_height: float | None = None
     feature_type: str | None = None
+    is_wipe_start: bool = False
+    is_wipe_end: bool = False
     is_boundary_reset: bool = False
     is_thumbnail_start: bool = False
     is_thumbnail_end: bool = False
@@ -130,6 +134,8 @@ def parse_line(line: str) -> ParsedLine:
             z_height=z_height,
             layer_height=layer_height,
             feature_type=feature_type,
+            is_wipe_start=bool(_WIPE_START_RE.match(comment)),
+            is_wipe_end=bool(_WIPE_END_RE.match(comment)),
             is_boundary_reset=bool(_BOUNDARY_RESET_RE.match(comment)),
             is_thumbnail_start=bool(_THUMBNAIL_START_RE.match(comment)),
             is_thumbnail_end=bool(_THUMBNAIL_END_RE.match(comment)),

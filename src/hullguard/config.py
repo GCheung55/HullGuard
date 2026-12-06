@@ -30,6 +30,7 @@ _INT_BOUNDS: dict[str, tuple[int, int]] = {
 _BOOL_FIELDS: tuple[str, ...] = (
     "enabled",
     "enable_flow_attenuation",
+    "attenuate_transition_bridges",
     "enable_speed_smoothing",
     "emit_debug_comments",
 )
@@ -94,10 +95,11 @@ class HullGuardConfig:
     min_solid_e_mm: float = 15.0
     solid_jump_ratio: float = 2.5
     min_prev_sparse_e_mm: float = 0.5
-    propagate_layers: int = 1
+    propagate_layers: int = 2
     # Flow attenuation
     enable_flow_attenuation: bool = True
-    solid_flow_mult: float = 0.95
+    attenuate_transition_bridges: bool = True
+    solid_flow_mult: float = 0.90
     m82_resync_mode: M82ResyncMode = "local_g92"
     target_solid_types: tuple[str, ...] = ("Internal solid infill",)
     excluded_surface_types: tuple[str, ...] = ("Top surface", "Bottom surface")
@@ -136,7 +138,9 @@ class HullGuardConfig:
                 allow_empty=name not in _NON_EMPTY_TUPLE_FIELDS,
             )
 
-        overlap = set(self.target_solid_types) & set(self.excluded_surface_types)
+        overlap = {t.casefold() for t in self.target_solid_types} & {
+            t.casefold() for t in self.excluded_surface_types
+        }
         if overlap:
             raise ValueError(
                 f"target_solid_types and excluded_surface_types must be disjoint; "

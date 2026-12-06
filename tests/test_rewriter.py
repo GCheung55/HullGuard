@@ -120,9 +120,9 @@ class TestFlowAttenuationAndM82Sync:
         )
         out, orig_stats, flagged, _, counters = _run_pipeline_in_memory(lines, cfg)
 
-        assert flagged == {4, 5}
-        # Layer 4 has 2 solid infill moves, Layer 5 has 2 solid infill moves -> 4 scaled
-        assert counters.moves_flow_scaled == 4
+        assert flagged == {3, 4, 5}
+        # Layer 3 has 1 Internal bridge move, Layer 4 has 2 solid moves, Layer 5 has 2 solid moves -> 5 scaled
+        assert counters.moves_flow_scaled == 5
         assert counters.moves_speed_capped == 0
         assert counters.g92_resyncs_emitted == 0
 
@@ -144,6 +144,9 @@ class TestFlowAttenuationAndM82Sync:
             if idx in flagged:
                 assert new.solid_infill_e == pytest.approx(
                     orig.solid_infill_e * cfg.solid_flow_mult, rel=1e-3
+                )
+                assert new.internal_bridge_e == pytest.approx(
+                    orig.internal_bridge_e * cfg.solid_flow_mult, rel=1e-3
                 )
                 # Top surface on Layer 4 remains untouched
                 orig_non_target = orig.total_solid_e - orig.solid_infill_e
@@ -337,9 +340,9 @@ class TestModalFeedrateCappingAndRestoration:
         )
         out, _, flagged, caps, counters = _run_pipeline_in_memory(lines, cfg)
 
-        assert flagged == {4, 5}
+        assert flagged == {3, 4, 5}
         assert caps == [None, None, 4800.0, 3600.0, None, 3600.0]
-        assert counters.moves_flow_scaled == 4
+        assert counters.moves_flow_scaled == 5
         # Layer 2: 2 fast walls (6000 > 4800), Layer 3: 1 wall (6000 > 3600), Layer 5: 1 wall (6000 > 3600)
         assert counters.moves_speed_capped == 4
         # Layer 2, 3, 5 fast outer walls capped; Layer 5 inline comment stays untouched
@@ -347,3 +350,52 @@ class TestModalFeedrateCappingAndRestoration:
         assert "G1 X30 Y10 E2.0 F4800.0\n" in out
         assert "G1 X30 Y10 E1.5 F3600.0\n" in out
         assert "G1 X29 Y11 E1.5 ; inner wall omitting F\n" in out
+
+    def test_post_wipe_outer_wall_island_and_internal_bridge_case_insensitive(self) -> None:
+        cfg = HullGuardConfig(
+            enable_speed_smoothing=True,
+            solid_flow_mult=0.90,
+            propagate_layers=1,
+        )
+        lines = [
+            "M83\n",
+            "; CHANGE_LAYER\n",
+            "; Z_HEIGHT: 0.2\n",
+            "; FEATURE: Outer wall\n",
+            "G1 X10 Y10 E1.0 F1800\n",
+            "; CHANGE_LAYER\n",
+            "; Z_HEIGHT: 0.4\n",
+            "; FEATURE: Sparse infill\n",
+            "G1 X20 Y10 E5.0 F4200\n",
+            "; FEATURE: Outer wall\n",
+            "G1 X10 Y10 E1.0 F6000\n",
+            "; CHANGE_LAYER\n",
+            "; Z_HEIGHT: 0.6\n",
+            "; FEATURE: Internal Bridge\n",
+            "G1 X30 Y10 E10.0 F3000\n",
+            "; FEATURE: Outer wall\n",
+            "G1 X20 Y10 E1.0 F6000\n",
+            "; WIPE_START\n",
+            "G1 X21 Y10 E-0.5 F1800\n",
+            "; WIPE_END\n",
+            "G1 X30 Y20 F30000\n",
+            "G1 E0.5 F1800\n",
+            "G1 F6000\n",
+            "G1 X40 Y20 E1.0\n",  # Island 2 after WIPE_END -> MUST still be capped to 3600.0!
+            "; CHANGE_LAYER\n",
+            "; Z_HEIGHT: 0.8\n",
+            "; FEATURE: Internal solid infill\n",
+            "G1 X50 Y20 E20.0 F4200\n",
+            "; FEATURE: Outer wall\n",
+            "G1 X10 Y10 E1.0 F2400\n",
+        ]
+        out, _, flagged, caps, counters = _run_pipeline_in_memory(lines, cfg)
+        assert flagged == {2, 3}
+        assert caps[1] == pytest.approx(4800.0)
+        assert caps[2] == pytest.approx(3600.0)
+        assert counters.moves_flow_scaled == 2
+        assert counters.moves_speed_capped == 3
+        # Internal Bridge (capital B) on Layer 2 scaled to 9.00000
+        assert "G1 X30 Y10 E9.00000 F3000\n" in out
+        # Post-wipe Outer wall island capped to F3600.0 instead of leaking F6000
+        assert "G1 X40 Y20 E1.0 F3600.0\n" in out

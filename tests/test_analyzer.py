@@ -77,8 +77,10 @@ class TestParseLine:
         assert parse_line("; LAYER_HEIGHT: 0.16\n").layer_height == 0.16
         assert parse_line(";TYPE:Internal solid infill\n").feature_type == "Internal solid infill"
         assert parse_line("; FEATURE: Outer wall  \n").feature_type == "Outer wall"
-        assert parse_line(";WIPE_START\n").is_boundary_reset is True
-        assert parse_line("; WIPE_END\n").is_boundary_reset is True
+        assert parse_line(";WIPE_START\n").is_wipe_start is True
+        assert parse_line("; WIPE_END\n").is_wipe_end is True
+        assert parse_line(";WIPE_START\n").is_boundary_reset is False
+        assert parse_line("; WIPE_END\n").is_boundary_reset is False
         assert parse_line("; CP TOOLCHANGE START\n").is_boundary_reset is True
         assert parse_line("; EXECUTABLE_BLOCK_END\n").is_boundary_reset is True
         assert parse_line("; HEADER_BLOCK_END\n").is_header_block_end is True
@@ -281,3 +283,43 @@ class TestAnalyzeStreamEdgeCases:
         stats, reason = analyze_stream(["M83\n", "G1 X10 Y10 E1.0\n"], HullGuardConfig())
         assert reason is None
         assert stats == []
+
+    def test_internal_bridge_capitalization_vs_exterior_bridge(self) -> None:
+        lines = [
+            "M83\n",
+            "; CHANGE_LAYER\n",
+            "; FEATURE: Internal Bridge\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X30 Y10 E12.0\n",
+            "; FEATURE: Bridge\n",
+            "G1 X40 Y10 E5.0\n",
+        ]
+        stats, reason = analyze_stream(lines, HullGuardConfig())
+        assert reason is None
+        assert stats[0].bridge_e == pytest.approx(17.0)
+        assert stats[0].internal_bridge_e == pytest.approx(12.0)
+
+    def test_wipe_brackets_exclude_wipe_moves_but_preserve_feature_after_wipe_end(
+        self,
+    ) -> None:
+        lines = [
+            "M83\n",
+            "; CHANGE_LAYER\n",
+            "; FEATURE: Outer wall\n",
+            "G1 X10 Y10 F6000\n",
+            "G1 X20 Y10 E1.0\n",
+            "; WIPE_START\n",
+            "G1 X22 Y10 E0.5 F1200\n",  # inside wipe -> excluded
+            "; WIPE_END\n",
+            "G1 F3000\n",
+            "G1 X40 Y10 E4.0\n",  # island 2 after WIPE_END without new ; FEATURE: -> counts at F3000!
+            "; FEATURE: Internal solid infill\n",
+            "G1 X50 Y10 E10.0 F4200\n",
+            "; WIPE_START\n",
+            "G1 X51 Y10 E0.2\n",  # inside wipe -> excluded from solid_infill_e
+            "; WIPE_END\n",
+            "G1 X60 Y10 E6.0\n",  # post-wipe solid infill without new ; FEATURE: -> counts!
+        ]
+        stats, _ = analyze_stream(lines, HullGuardConfig())
+        assert stats[0].outer_wall_nominal_f == pytest.approx(3000.0)
+        assert stats[0].solid_infill_e == pytest.approx(16.0)

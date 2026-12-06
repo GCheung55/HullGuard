@@ -14,8 +14,9 @@ from hullguard.parser import (
     parse_line,
 )
 
-_BRIDGE_TYPES: frozenset[str] = frozenset({"Bridge", "Internal bridge"})
-_SPARSE_TYPE: str = "Sparse infill"
+_BRIDGE_TYPES: frozenset[str] = frozenset({"bridge", "internal bridge"})
+_INTERNAL_BRIDGE_TYPE: str = "internal bridge"
+_SPARSE_TYPE: str = "sparse infill"
 _MOTION_COMMANDS: frozenset[str] = frozenset({"G0", "G1", "G2", "G3"})
 _EXTRUDING_COMMANDS: frozenset[str] = frozenset({"G1", "G2", "G3"})
 _ARC_COMMANDS: frozenset[str] = frozenset({"G2", "G3"})
@@ -47,6 +48,7 @@ class _LayerAccumulator:
     total_solid_e: float = 0.0
     sparse_infill_e: float = 0.0
     bridge_e: float = 0.0
+    internal_bridge_e: float = 0.0
     outer_wall_samples: list[tuple[float, float]] = field(default_factory=list)
 
     def to_stats(self) -> LayerStats:
@@ -59,6 +61,7 @@ class _LayerAccumulator:
             sparse_infill_e=self.sparse_infill_e,
             bridge_e=self.bridge_e,
             outer_wall_nominal_f=weighted_median(self.outer_wall_samples),
+            internal_bridge_e=self.internal_bridge_e,
         )
 
 
@@ -76,12 +79,12 @@ def analyze_stream(
     layer_idx = -1
     in_thumbnail = False
 
-    target_solid_set = set(cfg.target_solid_types)
-    excluded_surface_set = set(cfg.excluded_surface_types)
+    target_solid_set = {t.casefold() for t in cfg.target_solid_types}
+    excluded_surface_set = {t.casefold() for t in cfg.excluded_surface_types}
     # Bridge types are excluded from total_solid_e so co-located sparse+bridge layers
     # on sloped decks do not mask the subsequent Internal solid infill jump.
     total_solid_set = target_solid_set | excluded_surface_set
-    outer_wall_set = set(cfg.outer_wall_types)
+    outer_wall_set = {t.casefold() for t in cfg.outer_wall_types}
 
     for line_num, raw_line in enumerate(lines):
         if line_num == 0 and raw_line.startswith("\ufeff"):
@@ -103,6 +106,7 @@ def analyze_stream(
             layer_idx += 1
             current_layer = _LayerAccumulator(index=layer_idx)
             state.current_type = ""
+            state.in_wipe = False
             continue
 
         if parsed.command is None:
@@ -112,9 +116,15 @@ def analyze_stream(
                 if parsed.layer_height is not None:
                     current_layer.layer_height = parsed.layer_height
                 if parsed.feature_type is not None:
-                    state.current_type = parsed.feature_type
+                    state.current_type = parsed.feature_type.casefold()
+                    state.in_wipe = False
+                elif parsed.is_wipe_start:
+                    state.in_wipe = True
+                elif parsed.is_wipe_end:
+                    state.in_wipe = False
                 elif parsed.is_boundary_reset:
                     state.current_type = ""
+                    state.in_wipe = False
             continue
 
         cmd = parsed.command
@@ -173,7 +183,7 @@ def analyze_stream(
                 and (is_arc or has_xy_disp)
             )
 
-            if current_layer is not None and is_extruding_xy:
+            if current_layer is not None and is_extruding_xy and not state.in_wipe:
                 ctype = state.current_type
                 if ctype in target_solid_set and ctype not in excluded_surface_set:
                     current_layer.solid_infill_e += delta_e
@@ -183,6 +193,8 @@ def analyze_stream(
                     current_layer.sparse_infill_e += delta_e
                 if ctype in _BRIDGE_TYPES:
                     current_layer.bridge_e += delta_e
+                if ctype == _INTERNAL_BRIDGE_TYPE:
+                    current_layer.internal_bridge_e += delta_e
                 if ctype in outer_wall_set and state.intended_modal_f is not None:
                     current_layer.outer_wall_samples.append(
                         (state.intended_modal_f, delta_e)

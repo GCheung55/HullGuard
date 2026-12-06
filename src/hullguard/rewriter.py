@@ -51,8 +51,7 @@ def _should_flush_local_g92(
     parsed: ParsedLine,
     state: RewriteState,
     cfg: HullGuardConfig,
-    target_solid_set: set[str],
-    excluded_surface_set: set[str],
+    effective_target_solid: set[str],
 ) -> bool:
     if (
         cfg.m82_resync_mode != "local_g92"
@@ -63,9 +62,9 @@ def _should_flush_local_g92(
 
     if parsed.is_layer_change or parsed.is_boundary_reset:
         return True
-    if parsed.feature_type is not None and (
-        parsed.feature_type not in target_solid_set
-        or parsed.feature_type in excluded_surface_set
+    if (
+        parsed.feature_type is not None
+        and parsed.feature_type.casefold() not in effective_target_solid
     ):
         return True
     if parsed.command == "M83":
@@ -92,9 +91,13 @@ def rewrite_stream(
     sentinel_emitted = False
 
     sentinel_line = f"; HULLGUARD_APPLIED v{version} cfg={cfg.config_hash()}{line_ending}"
-    target_solid_set = set(cfg.target_solid_types)
-    excluded_surface_set = set(cfg.excluded_surface_types)
-    outer_wall_set = set(cfg.outer_wall_types)
+    target_solid_set = {t.casefold() for t in cfg.target_solid_types}
+    excluded_surface_set = {t.casefold() for t in cfg.excluded_surface_types}
+    effective_target_solid = (
+        target_solid_set
+        | ({"internal bridge"} if cfg.attenuate_transition_bridges else set())
+    ) - excluded_surface_set
+    outer_wall_set = {t.casefold() for t in cfg.outer_wall_types}
 
     for line_num, raw_line in enumerate(lines):
         if line_num == 0 and raw_line.startswith("\ufeff"):
@@ -112,9 +115,7 @@ def rewrite_stream(
 
         parsed = parse_line(raw_line)
 
-        if _should_flush_local_g92(
-            parsed, state, cfg, target_solid_set, excluded_surface_set
-        ):
+        if _should_flush_local_g92(parsed, state, cfg, effective_target_solid):
             yield f"G92 E{_norm_zero(state.in_e):.5f}{line_ending}"
             state.out_e = state.in_e
             state.needs_m82_resync = False
@@ -127,6 +128,7 @@ def rewrite_stream(
                 sentinel_emitted = True
             layer_idx += 1
             state.current_type = ""
+            state.in_wipe = False
             yield raw_line
             if cfg.emit_debug_comments:
                 flagged_bit = 1 if layer_idx in flagged_layers else 0
@@ -147,9 +149,15 @@ def rewrite_stream(
         if cmd is None:
             if layer_idx >= 0:
                 if parsed.feature_type is not None:
-                    state.current_type = parsed.feature_type
+                    state.current_type = parsed.feature_type.casefold()
+                    state.in_wipe = False
+                elif parsed.is_wipe_start:
+                    state.in_wipe = True
+                elif parsed.is_wipe_end:
+                    state.in_wipe = False
                 elif parsed.is_boundary_reset:
                     state.current_type = ""
+                    state.in_wipe = False
             yield raw_line
             if layer_idx == -1 and parsed.is_header_block_end and not sentinel_emitted:
                 yield sentinel_line
@@ -242,9 +250,9 @@ def rewrite_stream(
                     cfg.solid_flow_mult
                     if (
                         cfg.enable_flow_attenuation
+                        and not state.in_wipe
                         and layer_idx in flagged_layers
-                        and state.current_type in target_solid_set
-                        and state.current_type not in excluded_surface_set
+                        and state.current_type in effective_target_solid
                         and is_extruding_xy
                     )
                     else 1.0
@@ -282,7 +290,8 @@ def rewrite_stream(
 
                 cap_f = speed_caps[layer_idx] if layer_idx < len(speed_caps) else None
                 if (
-                    state.current_type in outer_wall_set
+                    not state.in_wipe
+                    and state.current_type in outer_wall_set
                     and is_extruding_xy
                     and cap_f is not None
                     and state.intended_modal_f is not None

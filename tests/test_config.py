@@ -33,9 +33,10 @@ def test_default_config_values() -> None:
     assert cfg.min_solid_e_mm == 15.0
     assert cfg.solid_jump_ratio == 2.5
     assert cfg.min_prev_sparse_e_mm == 0.5
-    assert cfg.propagate_layers == 1
+    assert cfg.propagate_layers == 2
     assert cfg.enable_flow_attenuation is True
-    assert cfg.solid_flow_mult == 0.95
+    assert cfg.attenuate_transition_bridges is True
+    assert cfg.solid_flow_mult == 0.90
     assert cfg.m82_resync_mode == "local_g92"
     assert cfg.target_solid_types == ("Internal solid infill",)
     assert cfg.excluded_surface_types == ("Top surface", "Bottom surface")
@@ -131,6 +132,7 @@ def test_int_fields_reject_bool_float_and_wrong_types(
     [
         "enabled",
         "enable_flow_attenuation",
+        "attenuate_transition_bridges",
         "enable_speed_smoothing",
         "emit_debug_comments",
     ],
@@ -175,10 +177,10 @@ def test_tuple_fields_validation_and_disjointness() -> None:
     with pytest.raises(ValueError):
         HullGuardConfig(target_solid_types=["Internal solid infill"])  # type: ignore[arg-type]
 
-    # Overlapping target_solid_types and excluded_surface_types rejected
+    # Overlapping target_solid_types and excluded_surface_types rejected (case-insensitive)
     with pytest.raises(ValueError, match="disjoint"):
         HullGuardConfig(
-            target_solid_types=("Internal solid infill", "Top surface"),
+            target_solid_types=("Internal solid infill", "top surface"),
             excluded_surface_types=("Top surface", "Bottom surface"),
         )
 
@@ -213,7 +215,7 @@ def test_from_mapping_to_dict_and_config_hash() -> None:
     cfg_int = HullGuardConfig(min_solid_e_mm=15)
     cfg_flt = HullGuardConfig(min_solid_e_mm=15.0)
     assert cfg_int.config_hash() == cfg_flt.config_hash()
-    assert HullGuardConfig(solid_flow_mult=0.90).config_hash() != cfg_flt.config_hash()
+    assert HullGuardConfig(solid_flow_mult=0.85).config_hash() != cfg_flt.config_hash()
 
 
 @pytest.mark.parametrize("bad_payload", [[], None, "not-a-dict", 42, True])

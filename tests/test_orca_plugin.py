@@ -198,7 +198,7 @@ def test_config_resolution_overrides_empty_and_disabled(
         mock_orca.Context(_FakeStep.psGCodePostProcess, str(target))
     )
     assert res.kind == "success"
-    assert "flagged=[4]" in res.message
+    assert "flagged=[3, 4]" in res.message
     assert "capped=4" in res.message
 
     # Empty, whitespace, and None get_config() fall back to defaults
@@ -209,7 +209,7 @@ def test_config_resolution_overrides_empty_and_disabled(
             mock_orca.Context(_FakeStep.psGCodePostProcess, str(target2))
         )
         assert res_empty.kind == "success"
-        assert "flagged=[4, 5]" in res_empty.message
+        assert "flagged=[3, 4, 5]" in res_empty.message
 
     # Disabled config skips cleanly leaving file untouched
     target3 = tmp_path / "disabled.gcode"

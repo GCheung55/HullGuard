@@ -28,6 +28,7 @@ def _layer(
     sparse_infill_e: float = 0.0,
     bridge_e: float = 0.0,
     outer_wall_nominal_f: float | None = 6000.0,
+    internal_bridge_e: float = 0.0,
 ) -> LayerStats:
     return LayerStats(
         index=index,
@@ -38,6 +39,7 @@ def _layer(
         sparse_infill_e=sparse_infill_e,
         bridge_e=bridge_e,
         outer_wall_nominal_f=outer_wall_nominal_f,
+        internal_bridge_e=internal_bridge_e,
     )
 
 
@@ -93,7 +95,7 @@ class TestDetectTransitionLayers:
         assert detect_transition_layers(stats, cfg) == set()
 
     def test_sparse_to_solid_and_bridge_lookback(self) -> None:
-        cfg = HullGuardConfig()
+        cfg = HullGuardConfig(propagate_layers=1)
         # Direct sparse -> solid
         stats_direct = [
             _layer(0, solid_infill_e=0.0, total_solid_e=20.0),
@@ -103,14 +105,37 @@ class TestDetectTransitionLayers:
         ]
         assert detect_transition_layers(stats_direct, cfg) == {2, 3}
 
-        # Sparse -> pure bridge -> solid
+        # Sparse -> exterior Bridge (internal_bridge_e=0) -> solid: only solid layer flagged
         stats_bridge = [
             _layer(0, solid_infill_e=0.0, total_solid_e=20.0),
             _layer(1, sparse_infill_e=5.0, total_solid_e=0.0),
-            _layer(2, bridge_e=10.0, sparse_infill_e=0.0, total_solid_e=0.0),
+            _layer(2, bridge_e=10.0, sparse_infill_e=0.0, total_solid_e=0.0, internal_bridge_e=0.0),
             _layer(3, solid_infill_e=25.0, total_solid_e=25.0),
         ]
         assert detect_transition_layers(stats_bridge, cfg) == {3}
+
+        # Sparse -> Internal Bridge -> solid: Internal Bridge layer is also flagged when enabled
+        stats_internal_bridge = [
+            _layer(0, solid_infill_e=0.0, total_solid_e=20.0),
+            _layer(1, sparse_infill_e=5.0, total_solid_e=0.0),
+            _layer(2, bridge_e=10.0, internal_bridge_e=10.0, sparse_infill_e=0.0, total_solid_e=0.0),
+            _layer(3, solid_infill_e=25.0, total_solid_e=25.0),
+        ]
+        assert detect_transition_layers(stats_internal_bridge, cfg) == {2, 3}
+        assert detect_transition_layers(
+            stats_internal_bridge, HullGuardConfig(propagate_layers=1, attenuate_transition_bridges=False)
+        ) == {3}
+
+    def test_infill_combination_zero_sparse_odd_layer_lookback(self) -> None:
+        cfg = HullGuardConfig(propagate_layers=1)
+        stats = [
+            _layer(0, solid_infill_e=0.0, total_solid_e=20.0),
+            _layer(1, sparse_infill_e=8.0, total_solid_e=0.0),
+            _layer(2, sparse_infill_e=0.0, total_solid_e=1.5),  # infill_combination odd layer
+            _layer(3, solid_infill_e=25.0, total_solid_e=25.0),
+            _layer(4, solid_infill_e=25.0, total_solid_e=25.0),
+        ]
+        assert detect_transition_layers(stats, cfg) == {3, 4}
 
     def test_sloped_deck_bridge_with_colocated_sparse_infill(self) -> None:
         # Bridge layer also has >= 0.5 mm sparse infill; total_solid_e excludes bridge_e so it stays 0.0
@@ -165,7 +190,10 @@ class TestDetectTransitionLayers:
         cfg = HullGuardConfig()
         with (FIXTURES_DIR / "benchy_klipper.gcode").open(encoding="utf-8") as fh:
             k_stats, _ = analyze_stream(fh, cfg)
-        assert detect_transition_layers(k_stats, cfg) == {4, 5}
+        assert detect_transition_layers(k_stats, cfg) == {3, 4, 5}
+        assert detect_transition_layers(
+            k_stats, HullGuardConfig(attenuate_transition_bridges=False)
+        ) == {4, 5}
 
         with (FIXTURES_DIR / "benchy_bambu.gcode").open(encoding="utf-8") as fh:
             b_stats, _ = analyze_stream(fh, cfg)

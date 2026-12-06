@@ -32,6 +32,7 @@ class LayerStats:
     sparse_infill_e: float
     bridge_e: float
     outer_wall_nominal_f: float | None
+    internal_bridge_e: float = 0.0
 
 
 @dataclass
@@ -42,6 +43,7 @@ class RewriteState:
     explicit_e_mode: bool = False
     xyz_relative: bool = False
     current_type: str = ""
+    in_wipe: bool = False
     cur_x: float | None = None
     cur_y: float | None = None
     in_e: float = 0.0
