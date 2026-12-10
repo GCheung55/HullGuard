@@ -33,6 +33,7 @@ class LayerStats:
     bridge_e: float
     outer_wall_nominal_f: float | None
     internal_bridge_e: float = 0.0
+    top_surface_e: float = 0.0
 
 
 @dataclass

@@ -17,6 +17,7 @@ from hullguard.parser import (
 _BRIDGE_TYPES: frozenset[str] = frozenset({"bridge", "internal bridge"})
 _INTERNAL_BRIDGE_TYPE: str = "internal bridge"
 _SPARSE_TYPE: str = "sparse infill"
+_TOP_SURFACE_TYPE: str = "top surface"
 _MOTION_COMMANDS: frozenset[str] = frozenset({"G0", "G1", "G2", "G3"})
 _EXTRUDING_COMMANDS: frozenset[str] = frozenset({"G1", "G2", "G3"})
 _ARC_COMMANDS: frozenset[str] = frozenset({"G2", "G3"})
@@ -49,6 +50,7 @@ class _LayerAccumulator:
     sparse_infill_e: float = 0.0
     bridge_e: float = 0.0
     internal_bridge_e: float = 0.0
+    top_surface_e: float = 0.0
     outer_wall_samples: list[tuple[float, float]] = field(default_factory=list)
 
     def to_stats(self) -> LayerStats:
@@ -62,6 +64,7 @@ class _LayerAccumulator:
             bridge_e=self.bridge_e,
             outer_wall_nominal_f=weighted_median(self.outer_wall_samples),
             internal_bridge_e=self.internal_bridge_e,
+            top_surface_e=self.top_surface_e,
         )
 
 
@@ -195,6 +198,8 @@ def analyze_stream(
                     current_layer.bridge_e += delta_e
                 if ctype == _INTERNAL_BRIDGE_TYPE:
                     current_layer.internal_bridge_e += delta_e
+                if ctype == _TOP_SURFACE_TYPE:
+                    current_layer.top_surface_e += delta_e
                 if ctype in outer_wall_set and state.intended_modal_f is not None:
                     current_layer.outer_wall_samples.append(
                         (state.intended_modal_f, delta_e)

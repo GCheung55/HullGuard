@@ -20,7 +20,7 @@ from hullguard import (
 
 
 def test_version_and_exports() -> None:
-    assert hullguard.__version__ == "0.0.2"
+    assert hullguard.__version__ == "0.0.3"
     assert ExtrusionMode.ABSOLUTE.value == "M82"
     assert ExtrusionMode.RELATIVE.value == "M83"
     assert PipelineStatus.APPLIED.value == "applied"
@@ -36,6 +36,8 @@ def test_default_config_values() -> None:
     assert cfg.propagate_layers == 2
     assert cfg.enable_flow_attenuation is True
     assert cfg.attenuate_transition_bridges is True
+    assert cfg.preserve_top_backing_layer is True
+    assert cfg.enable_graduated_flow_decay is True
     assert cfg.solid_flow_mult == 0.90
     assert cfg.m82_resync_mode == "local_g92"
     assert cfg.target_solid_types == ("Internal solid infill",)
@@ -133,6 +135,8 @@ def test_int_fields_reject_bool_float_and_wrong_types(
         "enabled",
         "enable_flow_attenuation",
         "attenuate_transition_bridges",
+        "preserve_top_backing_layer",
+        "enable_graduated_flow_decay",
         "enable_speed_smoothing",
         "emit_debug_comments",
     ],

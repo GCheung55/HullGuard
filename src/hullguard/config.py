@@ -31,6 +31,8 @@ _BOOL_FIELDS: tuple[str, ...] = (
     "enabled",
     "enable_flow_attenuation",
     "attenuate_transition_bridges",
+    "preserve_top_backing_layer",
+    "enable_graduated_flow_decay",
     "enable_speed_smoothing",
     "emit_debug_comments",
 )
@@ -99,6 +101,8 @@ class HullGuardConfig:
     # Flow attenuation
     enable_flow_attenuation: bool = True
     attenuate_transition_bridges: bool = True
+    preserve_top_backing_layer: bool = True
+    enable_graduated_flow_decay: bool = True
     solid_flow_mult: float = 0.90
     m82_resync_mode: M82ResyncMode = "local_g92"
     target_solid_types: tuple[str, ...] = ("Internal solid infill",)

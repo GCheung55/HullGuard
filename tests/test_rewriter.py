@@ -13,8 +13,8 @@ from hullguard import (
     RewriteCounters,
     __version__,
     analyze_stream,
+    compute_layer_flow_multipliers,
     compute_smoothed_outer_feeds,
-    detect_transition_layers,
     rewrite_stream,
 )
 
@@ -26,10 +26,10 @@ def _run_pipeline_in_memory(
     cfg: HullGuardConfig,
     *,
     line_ending: str = "\n",
-) -> tuple[list[str], list[LayerStats], set[int], list[float | None], RewriteCounters]:
+) -> tuple[list[str], list[LayerStats], dict[int, float], list[float | None], RewriteCounters]:
     stats, skip_reason = analyze_stream(lines, cfg)
     assert skip_reason is None
-    flagged = detect_transition_layers(stats, cfg)
+    flagged = compute_layer_flow_multipliers(stats, cfg)
     caps = compute_smoothed_outer_feeds(stats, cfg)
     counters = RewriteCounters()
     out = list(
@@ -120,9 +120,11 @@ class TestFlowAttenuationAndM82Sync:
         )
         out, orig_stats, flagged, _, counters = _run_pipeline_in_memory(lines, cfg)
 
-        assert flagged == {3, 4, 5}
-        # Layer 3 has 1 Internal bridge move, Layer 4 has 2 solid moves, Layer 5 has 2 solid moves -> 5 scaled
-        assert counters.moves_flow_scaled == 5
+        assert set(flagged.keys()) == {4, 5}
+        assert flagged[4] == pytest.approx(0.90)
+        assert flagged[5] == pytest.approx(0.90 + 0.10 * (1 / 3))
+        # Layer 4 has 2 solid moves, Layer 5 has 2 solid moves -> 4 scaled (Layer 3 protected under L4 Top surface)
+        assert counters.moves_flow_scaled == 4
         assert counters.moves_speed_capped == 0
         assert counters.g92_resyncs_emitted == 0
 
@@ -143,10 +145,10 @@ class TestFlowAttenuationAndM82Sync:
         for idx, (orig, new) in enumerate(zip(orig_stats, new_stats, strict=True)):
             if idx in flagged:
                 assert new.solid_infill_e == pytest.approx(
-                    orig.solid_infill_e * cfg.solid_flow_mult, rel=1e-3
+                    orig.solid_infill_e * flagged[idx], rel=1e-3
                 )
                 assert new.internal_bridge_e == pytest.approx(
-                    orig.internal_bridge_e * cfg.solid_flow_mult, rel=1e-3
+                    orig.internal_bridge_e * flagged[idx], rel=1e-3
                 )
                 # Top surface on Layer 4 remains untouched
                 orig_non_target = orig.total_solid_e - orig.solid_infill_e
@@ -179,7 +181,7 @@ class TestFlowAttenuationAndM82Sync:
         )
         out, orig_stats, flagged, _, counters = _run_pipeline_in_memory(lines, cfg)
 
-        assert flagged == {2}
+        assert set(flagged.keys()) == {2}
         assert counters.moves_flow_scaled == 2
         assert counters.g92_resyncs_emitted == 1
 
@@ -193,7 +195,7 @@ class TestFlowAttenuationAndM82Sync:
         for idx, (orig, new) in enumerate(zip(orig_stats, new_stats, strict=True)):
             if idx in flagged:
                 assert new.solid_infill_e == pytest.approx(
-                    orig.solid_infill_e * cfg.solid_flow_mult, rel=1e-3
+                    orig.solid_infill_e * flagged[idx], rel=1e-3
                 )
                 assert (new.total_solid_e - new.solid_infill_e) == pytest.approx(
                     orig.total_solid_e - orig.solid_infill_e, abs=1e-6
@@ -284,6 +286,57 @@ class TestFlowAttenuationAndM82Sync:
         assert all("-0.00000" not in ln for ln in out)
         assert "G92 E0.00000\n" in out
 
+    def test_graduated_flow_decay_per_layer_multipliers_applied(self) -> None:
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Bottom surface\n",
+            "G1 X10 Y10 E20.0 F3000\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X20 Y10 E5.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X30 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X30 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Top surface\n",
+            "G1 X10 Y10 E20.0\n",
+        ]
+        # Decay ON + Backing protection ON: L2=0.85 (17.0), L3=0.90 (18.0), L4 protected (20.0)
+        out_decay, _, mults_decay, _, _ = _run_pipeline_in_memory(
+            lines,
+            HullGuardConfig(
+                solid_flow_mult=0.85,
+                propagate_layers=2,
+                preserve_top_backing_layer=True,
+                enable_graduated_flow_decay=True,
+            ),
+        )
+        assert mults_decay == pytest.approx({2: 0.85, 3: 0.90})
+        assert "G1 X30 Y10 E17.00000\n" in out_decay
+        assert "G1 X10 Y10 E18.00000\n" in out_decay
+
+        # Decay OFF + Backing protection OFF: flat 0.85 across L2..L4 (all 17.0)
+        out_flat, _, mults_flat, _, _ = _run_pipeline_in_memory(
+            lines,
+            HullGuardConfig(
+                solid_flow_mult=0.85,
+                propagate_layers=2,
+                preserve_top_backing_layer=False,
+                enable_graduated_flow_decay=False,
+            ),
+        )
+        assert mults_flat == pytest.approx({2: 0.85, 3: 0.85, 4: 0.85})
+        assert "G1 X30 Y10 E17.00000\n" in out_flat
+        assert "G1 X10 Y10 E17.00000\n" in out_flat
+        assert sum("E17.00000" in ln for ln in out_flat) == 3
+
 
 class TestModalFeedrateCappingAndRestoration:
     def test_speed_smoothing_disabled_never_touches_f_tokens(self) -> None:
@@ -340,9 +393,9 @@ class TestModalFeedrateCappingAndRestoration:
         )
         out, _, flagged, caps, counters = _run_pipeline_in_memory(lines, cfg)
 
-        assert flagged == {3, 4, 5}
+        assert set(flagged.keys()) == {4, 5}
         assert caps == [None, None, 4800.0, 3600.0, None, 3600.0]
-        assert counters.moves_flow_scaled == 5
+        assert counters.moves_flow_scaled == 4
         # Layer 2: 2 fast walls (6000 > 4800), Layer 3: 1 wall (6000 > 3600), Layer 5: 1 wall (6000 > 3600)
         assert counters.moves_speed_capped == 4
         # Layer 2, 3, 5 fast outer walls capped; Layer 5 inline comment stays untouched
@@ -390,7 +443,7 @@ class TestModalFeedrateCappingAndRestoration:
             "G1 X10 Y10 E1.0 F2400\n",
         ]
         out, _, flagged, caps, counters = _run_pipeline_in_memory(lines, cfg)
-        assert flagged == {2, 3}
+        assert set(flagged.keys()) == {2, 3}
         assert caps[1] == pytest.approx(4800.0)
         assert caps[2] == pytest.approx(3600.0)
         assert counters.moves_flow_scaled == 2

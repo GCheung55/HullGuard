@@ -149,6 +149,7 @@ class TestAnalyzeStreamFixtures:
         l4 = stats[4]
         assert l4.solid_infill_e == pytest.approx(24.0)
         assert l4.total_solid_e == pytest.approx(29.0)
+        assert l4.top_surface_e == pytest.approx(5.0)
         assert l4.outer_wall_nominal_f == pytest.approx(2400.0)
 
         # Layer 5: Propagated Internal solid infill (20.0)
@@ -177,6 +178,7 @@ class TestAnalyzeStreamFixtures:
         # Layer 2: M82 continues cleanly after G92 E12.5: Internal solid infill 24.0 + Top surface 4.0 = 28.0
         assert stats[2].solid_infill_e == pytest.approx(24.0)
         assert stats[2].total_solid_e == pytest.approx(28.0)
+        assert stats[2].top_surface_e == pytest.approx(4.0)
         assert stats[2].outer_wall_nominal_f == pytest.approx(4800.0)
 
 

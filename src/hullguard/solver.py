@@ -43,11 +43,17 @@ def partition_z_segments(stats: Sequence[LayerStats]) -> list[list[LayerStats]]:
     return segments
 
 
-def detect_transition_layers(
+def compute_layer_flow_multipliers(
     stats: Sequence[LayerStats], cfg: HullGuardConfig
-) -> set[int]:
-    """Identify global layer indices requiring internal solid-infill flow relief."""
-    flagged: set[int] = set()
+) -> dict[int, float]:
+    """Compute per-layer internal solid-infill flow multipliers keyed by global index."""
+    multipliers: dict[int, float] = {}
+
+    def _record_min(idx: int, mult: float) -> None:
+        if mult >= 1.0:
+            return
+        prev = multipliers.get(idx)
+        multipliers[idx] = mult if prev is None else min(prev, mult)
 
     for seg in partition_z_segments(stats):
         primary: list[int] = []
@@ -84,18 +90,38 @@ def detect_transition_layers(
         # Non-cascading propagation over frozen primary trigger indices
         for i in primary:
             if cfg.attenuate_transition_bridges and seg[i - 1].internal_bridge_e > 0.0:
-                flagged.add(seg[i - 1].index)
-            flagged.add(seg[i].index)
+                _record_min(seg[i - 1].index, cfg.solid_flow_mult)
+            _record_min(seg[i].index, cfg.solid_flow_mult)
+
             for offset in range(1, cfg.propagate_layers + 1):
                 target_idx = i + offset
                 if target_idx >= len(seg):
                     break
-                if seg[target_idx].solid_infill_e >= cfg.min_solid_e_mm:
-                    flagged.add(seg[target_idx].index)
-                else:
+                if seg[target_idx].solid_infill_e < cfg.min_solid_e_mm:
                     break
+                if cfg.enable_graduated_flow_decay:
+                    mult = cfg.solid_flow_mult + (1.0 - cfg.solid_flow_mult) * (
+                        offset / (cfg.propagate_layers + 1)
+                    )
+                else:
+                    mult = cfg.solid_flow_mult
+                _record_min(seg[target_idx].index, mult)
 
-    return flagged
+        if cfg.preserve_top_backing_layer:
+            for k in range(len(seg) - 1):
+                next_top = seg[k + 1].top_surface_e
+                cur_base = max(seg[k].solid_infill_e, seg[k].internal_bridge_e, 4.0)
+                if next_top > 0.0 and next_top >= 0.25 * cur_base:
+                    multipliers.pop(seg[k].index, None)
+
+    return multipliers
+
+
+def detect_transition_layers(
+    stats: Sequence[LayerStats], cfg: HullGuardConfig
+) -> set[int]:
+    """Identify global layer indices requiring internal solid-infill flow relief."""
+    return set(compute_layer_flow_multipliers(stats, cfg).keys())
 
 
 def _step_f(layer: LayerStats, ref_step_f: float) -> float:

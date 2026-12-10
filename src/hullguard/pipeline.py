@@ -12,7 +12,7 @@ from hullguard.config import HullGuardConfig
 from hullguard.models import PipelineResult, PipelineStatus, RewriteCounters
 from hullguard.parser import is_thumbnail_end_line, is_thumbnail_start_line, parse_line
 from hullguard.rewriter import rewrite_stream
-from hullguard.solver import compute_smoothed_outer_feeds, detect_transition_layers
+from hullguard.solver import compute_layer_flow_multipliers, compute_smoothed_outer_feeds
 
 _CHUNK_BYTES = 1024 * 1024
 
@@ -108,13 +108,13 @@ def process_gcode_file(
     if len(stats) == 0:
         return _finish_skip("No layer markers found")
 
-    flagged_layers = detect_transition_layers(stats, cfg)
+    layer_flow_mults = compute_layer_flow_multipliers(stats, cfg)
     speed_caps = compute_smoothed_outer_feeds(stats, cfg)
 
     flow_active = (
         cfg.enable_flow_attenuation
         and cfg.solid_flow_mult < 1.0
-        and len(flagged_layers) > 0
+        and len(layer_flow_mults) > 0
     )
     speed_active = any(cap is not None for cap in speed_caps)
     if not flow_active and not speed_active:
@@ -123,7 +123,7 @@ def process_gcode_file(
             layers_analyzed=len(stats),
         )
 
-    effective_flagged = flagged_layers if flow_active else set()
+    effective_mults = layer_flow_mults if flow_active else {}
     counters = RewriteCounters()
 
     if not is_in_place:
@@ -146,7 +146,7 @@ def process_gcode_file(
                 for out_line in rewrite_stream(
                     src_fh,
                     stats,
-                    effective_flagged,
+                    effective_mults,
                     speed_caps,
                     cfg,
                     version=hullguard.__version__,
@@ -164,7 +164,7 @@ def process_gcode_file(
         status=PipelineStatus.APPLIED,
         reason="Applied HullGuard mitigations",
         layers_analyzed=len(stats),
-        layers_flagged=tuple(sorted(effective_flagged)),
+        layers_flagged=tuple(sorted(effective_mults)),
         moves_flow_scaled=counters.moves_flow_scaled,
         moves_speed_capped=counters.moves_speed_capped,
         g92_resyncs_emitted=counters.g92_resyncs_emitted,

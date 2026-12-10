@@ -14,12 +14,13 @@ from hullguard.parser import ParsedLine, parse_line
 from hullguard.pipeline import process_gcode_file
 from hullguard.rewriter import rewrite_stream
 from hullguard.solver import (
+    compute_layer_flow_multipliers,
     compute_smoothed_outer_feeds,
     detect_transition_layers,
     partition_z_segments,
 )
 
-__version__ = "0.0.2"
+__version__ = "0.0.3"
 
 __all__ = [
     "ExtrusionMode",
@@ -32,6 +33,7 @@ __all__ = [
     "RewriteState",
     "__version__",
     "analyze_stream",
+    "compute_layer_flow_multipliers",
     "compute_smoothed_outer_feeds",
     "detect_transition_layers",
     "parse_line",

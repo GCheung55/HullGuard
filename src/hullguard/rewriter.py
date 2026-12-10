@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from hullguard.config import HullGuardConfig
 from hullguard.models import (
@@ -77,7 +77,7 @@ def _should_flush_local_g92(
 def rewrite_stream(
     lines: Iterable[str],
     layer_stats: Sequence[LayerStats],
-    flagged_layers: set[int],
+    flagged_layers: set[int] | Mapping[int, float],
     speed_caps: Sequence[float | None],
     cfg: HullGuardConfig,
     version: str,
@@ -246,12 +246,17 @@ def rewrite_stream(
             )
 
             if has_e:
+                if isinstance(flagged_layers, Mapping):
+                    layer_mult = flagged_layers.get(layer_idx)
+                else:
+                    layer_mult = cfg.solid_flow_mult if layer_idx in flagged_layers else None
+
                 scale = (
-                    cfg.solid_flow_mult
+                    layer_mult
                     if (
                         cfg.enable_flow_attenuation
                         and not state.in_wipe
-                        and layer_idx in flagged_layers
+                        and layer_mult is not None
                         and state.current_type in effective_target_solid
                         and is_extruding_xy
                     )

@@ -10,6 +10,7 @@ from hullguard import (
     HullGuardConfig,
     LayerStats,
     analyze_stream,
+    compute_layer_flow_multipliers,
     compute_smoothed_outer_feeds,
     detect_transition_layers,
     partition_z_segments,
@@ -29,6 +30,7 @@ def _layer(
     bridge_e: float = 0.0,
     outer_wall_nominal_f: float | None = 6000.0,
     internal_bridge_e: float = 0.0,
+    top_surface_e: float = 0.0,
 ) -> LayerStats:
     return LayerStats(
         index=index,
@@ -40,6 +42,7 @@ def _layer(
         bridge_e=bridge_e,
         outer_wall_nominal_f=outer_wall_nominal_f,
         internal_bridge_e=internal_bridge_e,
+        top_surface_e=top_surface_e,
     )
 
 
@@ -190,14 +193,69 @@ class TestDetectTransitionLayers:
         cfg = HullGuardConfig()
         with (FIXTURES_DIR / "benchy_klipper.gcode").open(encoding="utf-8") as fh:
             k_stats, _ = analyze_stream(fh, cfg)
-        assert detect_transition_layers(k_stats, cfg) == {3, 4, 5}
+        # Default preserve_top_backing_layer=True protects Layer 3 under Layer 4 Top surface
+        assert detect_transition_layers(k_stats, cfg) == {4, 5}
         assert detect_transition_layers(
-            k_stats, HullGuardConfig(attenuate_transition_bridges=False)
+            k_stats, HullGuardConfig(preserve_top_backing_layer=False)
+        ) == {3, 4, 5}
+        assert detect_transition_layers(
+            k_stats,
+            HullGuardConfig(
+                preserve_top_backing_layer=False, attenuate_transition_bridges=False
+            ),
         ) == {4, 5}
 
         with (FIXTURES_DIR / "benchy_bambu.gcode").open(encoding="utf-8") as fh:
             b_stats, _ = analyze_stream(fh, cfg)
         assert detect_transition_layers(b_stats, cfg) == {2}
+
+    def test_top_backing_protection_and_graduated_flow_decay(self) -> None:
+        stats = [
+            _layer(0, total_solid_e=20.0),
+            _layer(1, sparse_infill_e=5.0, total_solid_e=0.0),
+            _layer(2, bridge_e=50.0, internal_bridge_e=50.0, total_solid_e=0.0),
+            # Layer 3 has tiny 0.3 mm Top surface sliver -> must NOT protect Layer 2!
+            _layer(3, solid_infill_e=50.0, total_solid_e=50.3, top_surface_e=0.3),
+            _layer(4, solid_infill_e=50.0, total_solid_e=50.0),
+            _layer(5, solid_infill_e=50.0, total_solid_e=50.0),
+            _layer(6, solid_infill_e=1.0, total_solid_e=40.0, top_surface_e=39.0),
+        ]
+
+        # Both toggles ON: L2=0.85, L3=0.85, L4=0.90, L5 protected under L6 Top surface
+        mults_both = compute_layer_flow_multipliers(
+            stats,
+            HullGuardConfig(
+                solid_flow_mult=0.85,
+                propagate_layers=2,
+                preserve_top_backing_layer=True,
+                enable_graduated_flow_decay=True,
+            ),
+        )
+        assert mults_both == pytest.approx({2: 0.85, 3: 0.85, 4: 0.90})
+
+        # Backing protection OFF, graduated decay ON: L5 included at 0.95
+        mults_decay_only = compute_layer_flow_multipliers(
+            stats,
+            HullGuardConfig(
+                solid_flow_mult=0.85,
+                propagate_layers=2,
+                preserve_top_backing_layer=False,
+                enable_graduated_flow_decay=True,
+            ),
+        )
+        assert mults_decay_only == pytest.approx({2: 0.85, 3: 0.85, 4: 0.90, 5: 0.95})
+
+        # Both toggles OFF: flat 0.85 on L2..L5
+        mults_flat = compute_layer_flow_multipliers(
+            stats,
+            HullGuardConfig(
+                solid_flow_mult=0.85,
+                propagate_layers=2,
+                preserve_top_backing_layer=False,
+                enable_graduated_flow_decay=False,
+            ),
+        )
+        assert mults_flat == pytest.approx({2: 0.85, 3: 0.85, 4: 0.85, 5: 0.85})
 
 
 class TestComputeSmoothedOuterFeeds:

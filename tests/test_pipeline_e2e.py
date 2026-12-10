@@ -21,7 +21,7 @@ class TestProcessGcodeFileE2E:
     @pytest.mark.parametrize(
         ("fixture_name", "expected_flagged", "expected_scaled", "expected_g92"),
         [
-            ("benchy_klipper.gcode", (3, 4, 5), 5, 0),
+            ("benchy_klipper.gcode", (4, 5), 4, 0),
             ("benchy_bambu.gcode", (2,), 2, 1),
         ],
     )
@@ -217,7 +217,7 @@ class TestCli:
         )
         assert proc.returncode == 0
         assert "applied" in proc.stdout
-        assert "flagged=[3, 4]" in proc.stdout
+        assert "flagged=[4]" in proc.stdout
         assert "capped=4" in proc.stdout
 
     @pytest.mark.parametrize(
