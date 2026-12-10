@@ -20,7 +20,7 @@ from hullguard import (
 
 
 def test_version_and_exports() -> None:
-    assert hullguard.__version__ == "0.0.1"
+    assert hullguard.__version__ == "0.0.2"
     assert ExtrusionMode.ABSOLUTE.value == "M82"
     assert ExtrusionMode.RELATIVE.value == "M83"
     assert PipelineStatus.APPLIED.value == "applied"
