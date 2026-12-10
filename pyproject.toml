@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hullguard"
+version = "0.0.1"
+description = "OrcaSlicer G-code post-processing plugin and CLI mitigating the FDM Benchy hull line."
+requires-python = ">=3.12"
+dependencies = []
+authors = [{ name = "Garrick Cheung" }]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "build>=1.2"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hullguard"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
