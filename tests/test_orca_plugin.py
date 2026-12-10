@@ -143,7 +143,7 @@ def test_plugin_registration_and_top_level_exports(
 
     defaults = cap.get_default_config()
     assert json.loads(json.dumps(defaults)) == defaults
-    assert defaults["enable_speed_smoothing"] is False
+    assert defaults["enable_flow_attenuation"] is True
     assert defaults["m82_resync_mode"] == "local_g92"
 
 
@@ -184,11 +184,10 @@ def test_config_resolution_overrides_empty_and_disabled(
     shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
 
     cap_cls = mock_orca.plugin_mod.HullGuardCapability
-    # Custom override enables speed smoothing, adjusts multiplier, and limits propagation
+    # Custom override adjusts multiplier and limits propagation
     cap_override = cap_cls(
         json.dumps(
             {
-                "enable_speed_smoothing": True,
                 "solid_flow_mult": 0.90,
                 "propagate_layers": 0,
             }
@@ -199,7 +198,7 @@ def test_config_resolution_overrides_empty_and_disabled(
     )
     assert res.kind == "success"
     assert "flagged=[4]" in res.message
-    assert "capped=4" in res.message
+    assert "scaled=2" in res.message
 
     # Empty, whitespace, and None get_config() fall back to defaults
     for raw_empty in ("", "   ", None):

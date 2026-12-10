@@ -61,7 +61,6 @@ class HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase):
                 f"HullGuard applied: layers={res.layers_analyzed}, "
                 f"flagged={list(res.layers_flagged)}, "
                 f"scaled={res.moves_flow_scaled}, "
-                f"capped={res.moves_speed_capped}, "
                 f"g92={res.g92_resyncs_emitted}"
             )
         except (ValueError, UnicodeDecodeError, OSError) as exc:

@@ -10,7 +10,6 @@ from hullguard import (
     HullGuardConfig,
     analyze_stream,
     parse_line,
-    weighted_median,
 )
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -76,7 +75,7 @@ class TestParseLine:
         assert parse_line(";HEIGHT:0.2\n").layer_height == 0.2
         assert parse_line("; LAYER_HEIGHT: 0.16\n").layer_height == 0.16
         assert parse_line(";TYPE:Internal solid infill\n").feature_type == "Internal solid infill"
-        assert parse_line("; FEATURE: Outer wall  \n").feature_type == "Outer wall"
+        assert parse_line("; FEATURE: Wall outer  \n").feature_type == "Wall outer"
         assert parse_line(";WIPE_START\n").is_wipe_start is True
         assert parse_line("; WIPE_END\n").is_wipe_end is True
         assert parse_line(";WIPE_START\n").is_boundary_reset is False
@@ -91,23 +90,6 @@ class TestParseLine:
         assert parse_line("; thumbnail end\n").is_thumbnail_end is True
 
 
-class TestWeightedMedian:
-    def test_empty_and_zero_weight(self) -> None:
-        assert weighted_median([]) is None
-        assert weighted_median([(3000.0, 0.0), (6000.0, -1.0)]) is None
-
-    def test_single_sample(self) -> None:
-        assert weighted_median([(2400.0, 1.5)]) == 2400.0
-
-    def test_heavy_fast_segment_beats_many_tiny_slow_segments(self) -> None:
-        # 10 tiny slow corner segments totaling 1.0 mm vs 2 straight walls totaling 4.0 mm
-        samples = [(1200.0, 0.1)] * 10 + [(6000.0, 2.0), (6000.0, 2.0)]
-        assert weighted_median(samples) == 6000.0
-
-    def test_exact_half_tie_break(self) -> None:
-        assert weighted_median([(1200.0, 2.0), (6000.0, 2.0)]) == 1200.0
-
-
 class TestAnalyzeStreamFixtures:
     def test_klipper_fixture_statistics(self) -> None:
         cfg = HullGuardConfig()
@@ -117,27 +99,23 @@ class TestAnalyzeStreamFixtures:
         assert skip_reason is None
         assert len(stats) == 6
 
-        # Layer 0: Bottom surface + Outer wall at F1800
+        # Layer 0: Bottom surface (20.0)
         l0 = stats[0]
         assert l0.index == 0
         assert l0.z_height == pytest.approx(0.2)
         assert l0.layer_height == pytest.approx(0.2)
         assert l0.solid_infill_e == pytest.approx(0.0)
         assert l0.total_solid_e == pytest.approx(20.0)
-        assert l0.outer_wall_nominal_f == pytest.approx(1800.0)
 
-        # Layer 1: bottom shell Internal solid infill (24.0), G2 arc included in Outer wall
+        # Layer 1: bottom shell Internal solid infill (24.0)
         l1 = stats[1]
         assert l1.solid_infill_e == pytest.approx(24.0)
         assert l1.total_solid_e == pytest.approx(24.0)
-        assert l1.outer_wall_nominal_f == pytest.approx(4800.0)
 
         # Layer 2: Sparse infill (4.0) ignores pure retraction, deretraction, stationary prime, and wipe
-        # Outer wall weighted median picks F6000 (4.0 mm) over two F1200 tiny corners (0.2 mm)
         l2 = stats[2]
         assert l2.sparse_infill_e == pytest.approx(4.0)
         assert l2.solid_infill_e == pytest.approx(0.0)
-        assert l2.outer_wall_nominal_f == pytest.approx(6000.0)
 
         # Layer 3: Internal bridge (8.0) + Sparse infill (2.0); total_solid_e MUST exclude bridge
         l3 = stats[3]
@@ -150,12 +128,10 @@ class TestAnalyzeStreamFixtures:
         assert l4.solid_infill_e == pytest.approx(24.0)
         assert l4.total_solid_e == pytest.approx(29.0)
         assert l4.top_surface_e == pytest.approx(5.0)
-        assert l4.outer_wall_nominal_f == pytest.approx(2400.0)
 
         # Layer 5: Propagated Internal solid infill (20.0)
         l5 = stats[5]
         assert l5.solid_infill_e == pytest.approx(20.0)
-        assert l5.outer_wall_nominal_f == pytest.approx(6000.0)
 
     def test_bambu_fixture_statistics(self) -> None:
         cfg = HullGuardConfig()
@@ -168,18 +144,15 @@ class TestAnalyzeStreamFixtures:
         # Layer 0: M82 Bottom surface E 1.2 -> 21.2 = 20.0
         assert stats[0].solid_infill_e == pytest.approx(0.0)
         assert stats[0].total_solid_e == pytest.approx(20.0)
-        assert stats[0].outer_wall_nominal_f == pytest.approx(1800.0)
 
-        # Layer 1: Outer wall G3 arc (1.5 + 2.5), Sparse infill (4.0), G92 E12.5 + G92 X0 Y0 + T1 Prime tower (4.0 ignored)
+        # Layer 1: Sparse infill (4.0), G92 E12.5 + G92 X0 Y0 + T1 Prime tower (4.0 ignored)
         assert stats[1].sparse_infill_e == pytest.approx(4.0)
         assert stats[1].solid_infill_e == pytest.approx(0.0)
-        assert stats[1].outer_wall_nominal_f == pytest.approx(4800.0)
 
         # Layer 2: M82 continues cleanly after G92 E12.5: Internal solid infill 24.0 + Top surface 4.0 = 28.0
         assert stats[2].solid_infill_e == pytest.approx(24.0)
         assert stats[2].total_solid_e == pytest.approx(28.0)
         assert stats[2].top_surface_e == pytest.approx(4.0)
-        assert stats[2].outer_wall_nominal_f == pytest.approx(4800.0)
 
 
 class TestAnalyzeStreamEdgeCases:
@@ -247,12 +220,12 @@ class TestAnalyzeStreamEdgeCases:
         lines = [
             "M83\n",
             ";LAYER_CHANGE\n",
-            ";TYPE:Outer wall\n",
+            ";TYPE:Internal solid infill\n",
             "G1 X10 Y10 F4800\n",
             "G2 X10 Y10 I5 J0 E3.0\n",  # full circle returning to same X,Y
         ]
         stats, _ = analyze_stream(lines, HullGuardConfig())
-        assert stats[0].outer_wall_nominal_f == pytest.approx(4800.0)
+        assert stats[0].solid_infill_e == pytest.approx(3.0)
 
     def test_boundary_resets_clear_feature_type(self) -> None:
         lines = [
@@ -307,14 +280,6 @@ class TestAnalyzeStreamEdgeCases:
         lines = [
             "M83\n",
             "; CHANGE_LAYER\n",
-            "; FEATURE: Outer wall\n",
-            "G1 X10 Y10 F6000\n",
-            "G1 X20 Y10 E1.0\n",
-            "; WIPE_START\n",
-            "G1 X22 Y10 E0.5 F1200\n",  # inside wipe -> excluded
-            "; WIPE_END\n",
-            "G1 F3000\n",
-            "G1 X40 Y10 E4.0\n",  # island 2 after WIPE_END without new ; FEATURE: -> counts at F3000!
             "; FEATURE: Internal solid infill\n",
             "G1 X50 Y10 E10.0 F4200\n",
             "; WIPE_START\n",
@@ -323,5 +288,4 @@ class TestAnalyzeStreamEdgeCases:
             "G1 X60 Y10 E6.0\n",  # post-wipe solid infill without new ; FEATURE: -> counts!
         ]
         stats, _ = analyze_stream(lines, HullGuardConfig())
-        assert stats[0].outer_wall_nominal_f == pytest.approx(3000.0)
         assert stats[0].solid_infill_e == pytest.approx(16.0)

@@ -50,11 +50,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional JSON configuration file overriding HullGuardConfig defaults.",
     )
     parser.add_argument(
-        "--enable-speed-smoothing",
-        action="store_true",
-        help="Enable opt-in downward-only outer-wall Z speed smoothing.",
-    )
-    parser.add_argument(
         "--solid-flow-mult",
         type=float,
         default=None,
@@ -106,8 +101,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError("Configuration JSON file must contain a top-level object")
             raw_cfg.update(parsed_json)
 
-        if args.enable_speed_smoothing:
-            raw_cfg["enable_speed_smoothing"] = True
         if args.solid_flow_mult is not None:
             raw_cfg["solid_flow_mult"] = args.solid_flow_mult
 
@@ -129,7 +122,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(
             f"hullguard: {result.status.value} ({result.reason}) "
             f"layers={result.layers_analyzed} flagged={list(result.layers_flagged)} "
-            f"scaled={result.moves_flow_scaled} capped={result.moves_speed_capped} "
+            f"scaled={result.moves_flow_scaled} "
             f"g92={result.g92_resyncs_emitted}"
         )
         return 0

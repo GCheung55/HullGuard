@@ -18,13 +18,10 @@ _FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
     "solid_jump_ratio": (1.1, 50.0),
     "min_prev_sparse_e_mm": (0.0, 10000.0),
     "solid_flow_mult": (0.75, 1.00),
-    "max_z_speed_step_mm_s": (1.0, 500.0),
-    "min_outer_wall_speed_mm_s": (1.0, 500.0),
 }
 
 _INT_BOUNDS: dict[str, tuple[int, int]] = {
     "propagate_layers": (0, 10),
-    "min_speed_anchor_layer": (0, 10),
 }
 
 _BOOL_FIELDS: tuple[str, ...] = (
@@ -33,19 +30,15 @@ _BOOL_FIELDS: tuple[str, ...] = (
     "attenuate_transition_bridges",
     "preserve_top_backing_layer",
     "enable_graduated_flow_decay",
-    "enable_speed_smoothing",
     "emit_debug_comments",
 )
 
 _TUPLE_FIELDS: tuple[str, ...] = (
     "target_solid_types",
     "excluded_surface_types",
-    "outer_wall_types",
 )
 
-_NON_EMPTY_TUPLE_FIELDS: frozenset[str] = frozenset(
-    {"target_solid_types", "outer_wall_types"}
-)
+_NON_EMPTY_TUPLE_FIELDS: frozenset[str] = frozenset({"target_solid_types"})
 
 
 def _validate_bool(name: str, value: Any) -> bool:
@@ -107,12 +100,6 @@ class HullGuardConfig:
     m82_resync_mode: M82ResyncMode = "local_g92"
     target_solid_types: tuple[str, ...] = ("Internal solid infill",)
     excluded_surface_types: tuple[str, ...] = ("Top surface", "Bottom surface")
-    # Layer-to-layer outer-wall XY speed ramping (opt-in)
-    enable_speed_smoothing: bool = False
-    max_z_speed_step_mm_s: float = 20.0
-    min_outer_wall_speed_mm_s: float = 10.0
-    min_speed_anchor_layer: int = 1
-    outer_wall_types: tuple[str, ...] = ("Outer wall",)
     # Diagnostics
     emit_debug_comments: bool = False
 

@@ -41,12 +41,6 @@ def _replace_param_token(code: str, letter: str, formatted_val: str) -> str:
     )
 
 
-def _append_param_token(code: str, letter: str, formatted_val: str) -> str:
-    stripped = code.rstrip()
-    trailing_ws = code[len(stripped) :]
-    return f"{stripped} {letter}{formatted_val}{trailing_ws}"
-
-
 def _should_flush_local_g92(
     parsed: ParsedLine,
     state: RewriteState,
@@ -78,13 +72,12 @@ def rewrite_stream(
     lines: Iterable[str],
     layer_stats: Sequence[LayerStats],
     flagged_layers: set[int] | Mapping[int, float],
-    speed_caps: Sequence[float | None],
     cfg: HullGuardConfig,
     version: str,
     line_ending: str = "\n",
     counters: RewriteCounters | None = None,
 ) -> Iterator[str]:
-    """Stream G-code lines in Pass 2, applying flow attenuation and optional speed caps."""
+    """Stream G-code lines in Pass 2, applying internal solid-infill flow attenuation."""
     state = RewriteState()
     layer_idx = -1
     in_thumbnail = False
@@ -97,7 +90,6 @@ def rewrite_stream(
         target_solid_set
         | ({"internal bridge"} if cfg.attenuate_transition_bridges else set())
     ) - excluded_surface_set
-    outer_wall_set = {t.casefold() for t in cfg.outer_wall_types}
 
     for line_num, raw_line in enumerate(lines):
         if line_num == 0 and raw_line.startswith("\ufeff"):
@@ -137,11 +129,13 @@ def rewrite_stream(
                     if layer_idx < len(layer_stats)
                     else 0.0
                 )
-                cap = speed_caps[layer_idx] if layer_idx < len(speed_caps) else None
-                cap_str = f"{cap:.1f}" if cap is not None else "none"
+                if isinstance(flagged_layers, Mapping):
+                    mult = flagged_layers.get(layer_idx, 1.0)
+                else:
+                    mult = cfg.solid_flow_mult if layer_idx in flagged_layers else 1.0
                 yield (
                     f"; HULLGUARD_DEBUG layer={layer_idx} flagged={flagged_bit} "
-                    f"solid_e={solid_e:.3f} cap_f={cap_str}{line_ending}"
+                    f"solid_e={solid_e:.3f} mult={mult:.3f}{line_ending}"
                 )
             continue
 
@@ -204,7 +198,6 @@ def rewrite_stream(
         if cmd in _MOTION_COMMANDS:
             has_xy_disp = apply_motion_xy(state, params)
             has_e = "E" in params
-            line_f = params.get("F")
 
             if layer_idx == -1:
                 if has_e:
@@ -215,9 +208,6 @@ def rewrite_stream(
                     else:
                         state.in_e = e_val
                         state.out_e = e_val
-                if line_f is not None:
-                    state.intended_modal_f = line_f
-                    state.emitted_modal_f = line_f
                 yield raw_line
                 continue
 
@@ -288,46 +278,6 @@ def rewrite_stream(
                         new_code, "E", f"{_norm_zero(emitted_e):.5f}"
                     )
                     modified = True
-
-            if cfg.enable_speed_smoothing:
-                if line_f is not None:
-                    state.intended_modal_f = line_f
-
-                cap_f = speed_caps[layer_idx] if layer_idx < len(speed_caps) else None
-                if (
-                    not state.in_wipe
-                    and state.current_type in outer_wall_set
-                    and is_extruding_xy
-                    and cap_f is not None
-                    and state.intended_modal_f is not None
-                    and state.intended_modal_f > cap_f + 1.0
-                ):
-                    target = cap_f
-                    if counters is not None:
-                        counters.moves_speed_capped += 1
-                else:
-                    target = state.intended_modal_f
-
-                if target is not None:
-                    if line_f is not None:
-                        if abs(line_f - target) > 0.5:
-                            new_code = _replace_param_token(
-                                new_code, "F", f"{target:.1f}"
-                            )
-                            modified = True
-                            state.emitted_modal_f = target
-                        else:
-                            state.emitted_modal_f = line_f
-                    else:
-                        if (
-                            state.emitted_modal_f is None
-                            or abs(target - state.emitted_modal_f) > 0.5
-                        ):
-                            new_code = _append_param_token(
-                                new_code, "F", f"{target:.1f}"
-                            )
-                            modified = True
-                            state.emitted_modal_f = target
 
             if modified:
                 yield f"{new_code}{parsed.comment}{parsed.newline}"

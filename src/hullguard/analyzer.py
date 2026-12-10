@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass
 
 from hullguard.config import HullGuardConfig
 from hullguard.models import ExtrusionMode, LayerStats, RewriteState
@@ -23,23 +23,6 @@ _EXTRUDING_COMMANDS: frozenset[str] = frozenset({"G1", "G2", "G3"})
 _ARC_COMMANDS: frozenset[str] = frozenset({"G2", "G3"})
 
 
-def weighted_median(samples: Sequence[tuple[float, float]]) -> float | None:
-    """Compute the deterministic weight-ordered median over `(value, weight)` pairs."""
-    valid = [(val, weight) for val, weight in samples if weight > 0.0]
-    if not valid:
-        return None
-
-    valid.sort(key=lambda item: item[0])
-    total_weight = sum(weight for _, weight in valid)
-    threshold = 0.5 * total_weight
-    cumulative = 0.0
-    for val, weight in valid:
-        cumulative += weight
-        if cumulative >= threshold:
-            return val
-    return valid[-1][0]
-
-
 @dataclass
 class _LayerAccumulator:
     index: int
@@ -51,7 +34,6 @@ class _LayerAccumulator:
     bridge_e: float = 0.0
     internal_bridge_e: float = 0.0
     top_surface_e: float = 0.0
-    outer_wall_samples: list[tuple[float, float]] = field(default_factory=list)
 
     def to_stats(self) -> LayerStats:
         return LayerStats(
@@ -62,7 +44,6 @@ class _LayerAccumulator:
             total_solid_e=self.total_solid_e,
             sparse_infill_e=self.sparse_infill_e,
             bridge_e=self.bridge_e,
-            outer_wall_nominal_f=weighted_median(self.outer_wall_samples),
             internal_bridge_e=self.internal_bridge_e,
             top_surface_e=self.top_surface_e,
         )
@@ -71,7 +52,7 @@ class _LayerAccumulator:
 def analyze_stream(
     lines: Iterable[str], cfg: HullGuardConfig
 ) -> tuple[list[LayerStats], str | None]:
-    """Stream G-code lines in Pass 1 to collect per-layer extrusion and speed statistics.
+    """Stream G-code lines in Pass 1 to collect per-layer extrusion statistics.
 
     Returns `(layer_stats, skip_reason)`. If `M200` volumetric extrusion (`D > 0`)
     is detected, aborts early and returns `([], "Volumetric extrusion (M200) is unsupported")`.
@@ -87,7 +68,6 @@ def analyze_stream(
     # Bridge types are excluded from total_solid_e so co-located sparse+bridge layers
     # on sloped decks do not mask the subsequent Internal solid infill jump.
     total_solid_set = target_solid_set | excluded_surface_set
-    outer_wall_set = {t.casefold() for t in cfg.outer_wall_types}
 
     for line_num, raw_line in enumerate(lines):
         if line_num == 0 and raw_line.startswith("\ufeff"):
@@ -161,9 +141,6 @@ def analyze_stream(
             if "Y" in params:
                 state.cur_y = params["Y"]
         elif cmd in _MOTION_COMMANDS:
-            if "F" in params:
-                state.intended_modal_f = params["F"]
-
             has_e = "E" in params
             delta_e = 0.0
             if has_e:
@@ -200,10 +177,6 @@ def analyze_stream(
                     current_layer.internal_bridge_e += delta_e
                 if ctype == _TOP_SURFACE_TYPE:
                     current_layer.top_surface_e += delta_e
-                if ctype in outer_wall_set and state.intended_modal_f is not None:
-                    current_layer.outer_wall_samples.append(
-                        (state.intended_modal_f, delta_e)
-                    )
 
     if current_layer is not None:
         stats.append(current_layer.to_stats())

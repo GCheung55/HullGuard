@@ -1,4 +1,4 @@
-"""Z-segment partitioning, sparse-to-solid transition detection, and Z-speed solver."""
+"""Z-segment partitioning and sparse-to-solid transition solver."""
 
 from __future__ import annotations
 
@@ -122,82 +122,3 @@ def detect_transition_layers(
 ) -> set[int]:
     """Identify global layer indices requiring internal solid-infill flow relief."""
     return set(compute_layer_flow_multipliers(stats, cfg).keys())
-
-
-def _step_f(layer: LayerStats, ref_step_f: float) -> float:
-    lh = (
-        layer.layer_height
-        if (layer.layer_height is not None and layer.layer_height > 0.0)
-        else 0.2
-    )
-    return ref_step_f * (lh / 0.2)
-
-
-def compute_smoothed_outer_feeds(
-    stats: Sequence[LayerStats], cfg: HullGuardConfig
-) -> list[float | None]:
-    """Compute downward-only outer-wall feedrate caps (mm/min) aligned with `stats`."""
-    if not cfg.enable_speed_smoothing:
-        return [None] * len(stats)
-
-    ref_step_f = cfg.max_z_speed_step_mm_s * 60.0
-    min_f = cfg.min_outer_wall_speed_mm_s * 60.0
-    result: list[float | None] = []
-
-    for seg in partition_z_segments(stats):
-        if len(seg) <= cfg.min_speed_anchor_layer:
-            result.extend([None] * len(seg))
-            continue
-
-        # Floor-clamp before forward/backward sweeps so extreme overhangs do not
-        # pull neighboring layers below min_f + step.
-        work: list[float | None] = [
-            max(layer.outer_wall_nominal_f, min_f)
-            if layer.outer_wall_nominal_f is not None
-            else None
-            for layer in seg
-        ]
-
-        # Forward pass (bottom -> top), excluding layers below min_speed_anchor_layer
-        last_val: float | None = None
-        gap_step = 0.0
-        for i in range(cfg.min_speed_anchor_layer, len(seg)):
-            if last_val is not None:
-                gap_step += _step_f(seg[i], ref_step_f)
-            w = work[i]
-            if w is not None:
-                if last_val is not None:
-                    w = min(w, last_val + gap_step)
-                    work[i] = w
-                last_val = w
-                gap_step = 0.0
-
-        # Backward pass (top -> bottom), bridging across None gaps symmetrically
-        last_val = None
-        gap_step = 0.0
-        for i in range(len(seg) - 1, cfg.min_speed_anchor_layer - 1, -1):
-            if last_val is not None:
-                gap_step += _step_f(seg[i + 1], ref_step_f)
-            w = work[i]
-            if w is not None:
-                if last_val is not None:
-                    w = min(w, last_val + gap_step)
-                    work[i] = w
-                last_val = w
-                gap_step = 0.0
-
-        # No-self-cap projection: only emit a cap when smoothed envelope is strictly
-        # below the layer's own nominal outer-wall feedrate.
-        for i, layer in enumerate(seg):
-            w = work[i]
-            if (
-                i >= cfg.min_speed_anchor_layer
-                and w is not None
-                and layer.outer_wall_nominal_f is not None
-                and w < layer.outer_wall_nominal_f - 1.0
-            ):
-                result.append(w)
-            else:
-                result.append(None)
-
-    return result

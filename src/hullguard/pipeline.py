@@ -12,7 +12,7 @@ from hullguard.config import HullGuardConfig
 from hullguard.models import PipelineResult, PipelineStatus, RewriteCounters
 from hullguard.parser import is_thumbnail_end_line, is_thumbnail_start_line, parse_line
 from hullguard.rewriter import rewrite_stream
-from hullguard.solver import compute_layer_flow_multipliers, compute_smoothed_outer_feeds
+from hullguard.solver import compute_layer_flow_multipliers
 
 _CHUNK_BYTES = 1024 * 1024
 
@@ -109,21 +109,19 @@ def process_gcode_file(
         return _finish_skip("No layer markers found")
 
     layer_flow_mults = compute_layer_flow_multipliers(stats, cfg)
-    speed_caps = compute_smoothed_outer_feeds(stats, cfg)
 
     flow_active = (
         cfg.enable_flow_attenuation
         and cfg.solid_flow_mult < 1.0
         and len(layer_flow_mults) > 0
     )
-    speed_active = any(cap is not None for cap in speed_caps)
-    if not flow_active and not speed_active:
+    if not flow_active:
         return _finish_skip(
-            "No transition layers or speed caps required",
+            "No transition layers required",
             layers_analyzed=len(stats),
         )
 
-    effective_mults = layer_flow_mults if flow_active else {}
+    effective_mults = layer_flow_mults
     counters = RewriteCounters()
 
     if not is_in_place:
@@ -147,7 +145,6 @@ def process_gcode_file(
                     src_fh,
                     stats,
                     effective_mults,
-                    speed_caps,
                     cfg,
                     version=hullguard.__version__,
                     line_ending=line_ending,
@@ -166,6 +163,5 @@ def process_gcode_file(
         layers_analyzed=len(stats),
         layers_flagged=tuple(sorted(effective_mults)),
         moves_flow_scaled=counters.moves_flow_scaled,
-        moves_speed_capped=counters.moves_speed_capped,
         g92_resyncs_emitted=counters.g92_resyncs_emitted,
     )

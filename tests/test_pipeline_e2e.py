@@ -105,7 +105,7 @@ class TestProcessGcodeFileE2E:
         no_layers.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
         assert process_gcode_file(no_layers, HullGuardConfig()).status is PipelineStatus.SKIPPED
 
-        # 5. Zero transition layers and speed smoothing disabled -> untouched
+        # 5. Zero transition layers -> untouched
         uniform = tmp_path / "uniform.gcode"
         uniform_txt = (
             "M83\n;LAYER_CHANGE\n;TYPE:Outer wall\nG1 X10 Y10 E1.0 F3000\n"
@@ -116,7 +116,7 @@ class TestProcessGcodeFileE2E:
         assert res_u.status is PipelineStatus.SKIPPED
         assert uniform.read_text(encoding="utf-8") == uniform_txt
 
-        # 6. Flow attenuation disabled (or mult == 1.0) + speed smoothing disabled -> skips even with deck jump
+        # 6. Flow attenuation disabled (or mult == 1.0) -> skips even with deck jump
         res_noop = process_gcode_file(src, HullGuardConfig(solid_flow_mult=1.0))
         assert res_noop.status is PipelineStatus.SKIPPED
         assert src.read_bytes() == orig_bytes
@@ -206,7 +206,6 @@ class TestCli:
                 "--in-place",
                 "--config",
                 str(cfg_file),
-                "--enable-speed-smoothing",
                 "--solid-flow-mult",
                 "0.90",
                 "--verify-idempotent",
@@ -218,7 +217,7 @@ class TestCli:
         assert proc.returncode == 0
         assert "applied" in proc.stdout
         assert "flagged=[4]" in proc.stdout
-        assert "capped=4" in proc.stdout
+        assert "scaled=2" in proc.stdout
 
     @pytest.mark.parametrize(
         "bad_argv",

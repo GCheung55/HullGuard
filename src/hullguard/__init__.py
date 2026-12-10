@@ -1,6 +1,6 @@
 """HullGuard: OrcaSlicer post-processing plugin and CLI for Benchy hull-line mitigation."""
 
-from hullguard.analyzer import analyze_stream, weighted_median
+from hullguard.analyzer import analyze_stream
 from hullguard.config import HullGuardConfig
 from hullguard.models import (
     ExtrusionMode,
@@ -15,7 +15,6 @@ from hullguard.pipeline import process_gcode_file
 from hullguard.rewriter import rewrite_stream
 from hullguard.solver import (
     compute_layer_flow_multipliers,
-    compute_smoothed_outer_feeds,
     detect_transition_layers,
     partition_z_segments,
 )
@@ -34,13 +33,11 @@ __all__ = [
     "__version__",
     "analyze_stream",
     "compute_layer_flow_multipliers",
-    "compute_smoothed_outer_feeds",
     "detect_transition_layers",
     "parse_line",
     "partition_z_segments",
     "process_gcode_file",
     "rewrite_stream",
-    "weighted_median",
 ]
 
 try:

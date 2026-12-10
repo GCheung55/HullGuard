@@ -22,7 +22,7 @@ class PipelineStatus(Enum):
 
 @dataclass(frozen=True)
 class LayerStats:
-    """Per-layer extrusion and outer-wall feedrate statistics collected in Pass 1."""
+    """Per-layer extrusion statistics collected in Pass 1."""
 
     index: int
     z_height: float | None
@@ -31,7 +31,6 @@ class LayerStats:
     total_solid_e: float
     sparse_infill_e: float
     bridge_e: float
-    outer_wall_nominal_f: float | None
     internal_bridge_e: float = 0.0
     top_surface_e: float = 0.0
 
@@ -50,8 +49,6 @@ class RewriteState:
     in_e: float = 0.0
     out_e: float = 0.0
     needs_m82_resync: bool = False
-    intended_modal_f: float | None = None
-    emitted_modal_f: float | None = None
 
 
 @dataclass
@@ -59,7 +56,6 @@ class RewriteCounters:
     """Mutable counters populated during Pass 2 streaming rewrite."""
 
     moves_flow_scaled: int = 0
-    moves_speed_capped: int = 0
     g92_resyncs_emitted: int = 0
 
 
@@ -72,5 +68,4 @@ class PipelineResult:
     layers_analyzed: int = 0
     layers_flagged: tuple[int, ...] = ()
     moves_flow_scaled: int = 0
-    moves_speed_capped: int = 0
     g92_resyncs_emitted: int = 0
