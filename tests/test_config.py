@@ -5,6 +5,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import tomllib
+from pathlib import Path
+
 import pytest
 
 import hullguard
@@ -20,7 +23,11 @@ from hullguard import (
 
 
 def test_version_and_exports() -> None:
-    assert hullguard.__version__ == "0.0.3"
+    pyproject_path = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    pyproject_version = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))[
+        "project"
+    ]["version"]
+    assert hullguard.__version__ == pyproject_version
     assert ExtrusionMode.ABSOLUTE.value == "M82"
     assert ExtrusionMode.RELATIVE.value == "M83"
     assert PipelineStatus.APPLIED.value == "applied"
