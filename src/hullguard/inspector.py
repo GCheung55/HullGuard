@@ -1,0 +1,318 @@
+"""Read-only G-code and .3mf diagnostic inspector for HullGuard."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from hullguard.analyzer import analyze_stream
+from hullguard.config import HullGuardConfig
+from hullguard.pipeline import _preflight_header
+from hullguard.solver import diagnose_layer_flow_multipliers
+
+_RELEVANT_3MF_KEYS: tuple[str, ...] = (
+    "layer_height",
+    "infill_combination",
+    "sparse_infill_density",
+    "sparse_infill_pattern",
+    "top_shell_layers",
+    "bottom_shell_layers",
+    "wall_loops",
+    "internal_solid_infill_flow_ratio",
+    "use_relative_e_distances",
+    "gcode_flavor",
+)
+
+
+@dataclass(frozen=True)
+class LayerDiagnostic:
+    """Per-layer diagnostic summary produced in read-only inspection mode."""
+
+    index: int
+    z_height: float | None
+    sparse_infill_e: float
+    bridge_e: float
+    internal_bridge_e: float
+    solid_infill_e: float
+    top_surface_e: float
+    flow_mult: float
+    status: str
+    estimated_e_delta: float
+
+
+@dataclass(frozen=True)
+class InspectionReport:
+    """Structured diagnostic report returned by `inspect_gcode_file()`."""
+
+    gcode_path: str
+    status: str
+    reason: str
+    has_sentinel: bool
+    line_ending: str
+    layers_analyzed: int
+    layers_flagged: tuple[int, ...]
+    layers_protected: tuple[int, ...]
+    estimated_total_e_delta: float
+    layers: tuple[LayerDiagnostic, ...]
+    project_settings: dict[str, Any]
+    project_settings_warning: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize report into a JSON-compatible dictionary."""
+        return asdict(self)
+
+
+def read_3mf_settings(path: Path | str) -> tuple[dict[str, Any], str | None]:
+    """Extract relevant OrcaSlicer settings from a `.3mf` archive without modifying it."""
+    archive_path = Path(path)
+    try:
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            target_name: str | None = None
+            for name in zf.namelist():
+                if name == "Metadata/project_settings.config":
+                    target_name = name
+                    break
+            if target_name is None:
+                for name in zf.namelist():
+                    if name.casefold() == "metadata/project_settings.config":
+                        target_name = name
+                        break
+            if target_name is None:
+                return ({}, "Metadata/project_settings.config not found in .3mf archive")
+
+            raw_bytes = zf.read(target_name)
+    except zipfile.BadZipFile:
+        return ({}, f"Invalid or corrupted .3mf zip archive: {archive_path.name}")
+
+    try:
+        decoded = json.loads(raw_bytes.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return ({}, f"Unable to parse Metadata/project_settings.config: {exc}")
+
+    if not isinstance(decoded, dict):
+        return ({}, "Metadata/project_settings.config must contain a JSON object")
+
+    extracted = {key: decoded[key] for key in _RELEVANT_3MF_KEYS if key in decoded}
+    return (extracted, None)
+
+
+def inspect_gcode_file(
+    path: Path | str,
+    cfg: HullGuardConfig,
+    *,
+    threemf_path: Path | str | None = None,
+) -> InspectionReport:
+    """Analyze a G-code file (and optional `.3mf`) without modifying any file on disk."""
+    src_path = Path(path)
+    project_settings: dict[str, Any] = {}
+    project_settings_warning: str | None = None
+    if threemf_path is not None:
+        project_settings, project_settings_warning = read_3mf_settings(threemf_path)
+
+    with src_path.open("rb") as bin_fh:
+        header_bytes = bin_fh.read(4)
+    if header_bytes.startswith(b"GCDE") or b"\x00" in header_bytes:
+        return InspectionReport(
+            gcode_path=str(src_path),
+            status="skipped",
+            reason="Binary G-code (.bgcode) is unsupported",
+            has_sentinel=False,
+            line_ending="LF",
+            layers_analyzed=0,
+            layers_flagged=(),
+            layers_protected=(),
+            estimated_total_e_delta=0.0,
+            layers=(),
+            project_settings=project_settings,
+            project_settings_warning=project_settings_warning,
+        )
+
+    has_sentinel, raw_line_ending = _preflight_header(src_path)
+    line_ending_label = "CRLF" if raw_line_ending == "\r\n" else "LF"
+
+    with src_path.open("r", encoding="utf-8-sig", newline="") as src_fh:
+        stats, skip_reason = analyze_stream(src_fh, cfg)
+
+    if skip_reason is not None:
+        return InspectionReport(
+            gcode_path=str(src_path),
+            status="skipped",
+            reason=skip_reason,
+            has_sentinel=has_sentinel,
+            line_ending=line_ending_label,
+            layers_analyzed=0,
+            layers_flagged=(),
+            layers_protected=(),
+            estimated_total_e_delta=0.0,
+            layers=(),
+            project_settings=project_settings,
+            project_settings_warning=project_settings_warning,
+        )
+
+    if len(stats) == 0:
+        return InspectionReport(
+            gcode_path=str(src_path),
+            status="skipped",
+            reason="No layer markers found",
+            has_sentinel=has_sentinel,
+            line_ending=line_ending_label,
+            layers_analyzed=0,
+            layers_flagged=(),
+            layers_protected=(),
+            estimated_total_e_delta=0.0,
+            layers=(),
+            project_settings=project_settings,
+            project_settings_warning=project_settings_warning,
+        )
+
+    multipliers, reasons = diagnose_layer_flow_multipliers(stats, cfg)
+    if not cfg.enabled or not cfg.enable_flow_attenuation or cfg.solid_flow_mult >= 1.0:
+        effective_mults: dict[int, float] = {}
+        effective_reasons: dict[int, str] = {}
+    else:
+        effective_mults = multipliers
+        effective_reasons = reasons
+
+    layer_rows: list[LayerDiagnostic] = []
+    flagged_indices: list[int] = []
+    protected_indices: list[int] = []
+    total_delta = 0.0
+
+    for layer in stats:
+        flow_mult = effective_mults.get(layer.index, 1.0)
+        layer_status = effective_reasons.get(layer.index, "-")
+        if flow_mult < 1.0:
+            target_e = layer.solid_infill_e + (
+                layer.internal_bridge_e if cfg.attenuate_transition_bridges else 0.0
+            )
+            est_delta = -(target_e * (1.0 - flow_mult))
+            flagged_indices.append(layer.index)
+            total_delta += est_delta
+        else:
+            est_delta = 0.0
+
+        if layer_status == "PROTECTED_TOP_BACKING":
+            protected_indices.append(layer.index)
+
+        layer_rows.append(
+            LayerDiagnostic(
+                index=layer.index,
+                z_height=layer.z_height,
+                sparse_infill_e=layer.sparse_infill_e,
+                bridge_e=layer.bridge_e,
+                internal_bridge_e=layer.internal_bridge_e,
+                solid_infill_e=layer.solid_infill_e,
+                top_surface_e=layer.top_surface_e,
+                flow_mult=flow_mult,
+                status=layer_status,
+                estimated_e_delta=est_delta,
+            )
+        )
+
+    if has_sentinel:
+        status = "already_processed"
+        reason = "Already processed by HullGuard"
+    elif not cfg.enabled:
+        status = "skipped"
+        reason = "HullGuard disabled in configuration"
+    elif not cfg.enable_flow_attenuation or cfg.solid_flow_mult >= 1.0:
+        status = "skipped"
+        reason = "Flow attenuation disabled or multiplier is 1.0"
+    elif len(flagged_indices) == 0:
+        status = "skipped"
+        reason = "No transition layers required"
+    else:
+        status = "ready"
+        reason = "Ready to apply HullGuard mitigations"
+
+    return InspectionReport(
+        gcode_path=str(src_path),
+        status=status,
+        reason=reason,
+        has_sentinel=has_sentinel,
+        line_ending=line_ending_label,
+        layers_analyzed=len(stats),
+        layers_flagged=tuple(flagged_indices),
+        layers_protected=tuple(protected_indices),
+        estimated_total_e_delta=total_delta,
+        layers=tuple(layer_rows),
+        project_settings=project_settings,
+        project_settings_warning=project_settings_warning,
+    )
+
+
+def format_inspection_report(
+    report: InspectionReport, *, all_layers: bool = False
+) -> str:
+    """Format an `InspectionReport` into a human-readable diagnostic summary and table."""
+    lines = [
+        f"File: {report.gcode_path}",
+        f"Status: {report.status} ({report.reason})",
+        (
+            f"Sentinel: {'present' if report.has_sentinel else 'absent'} | "
+            f"Line endings: {report.line_ending} | "
+            f"Layers analyzed: {report.layers_analyzed}"
+        ),
+        (
+            f"Flagged layers ({len(report.layers_flagged)}): {list(report.layers_flagged)} | "
+            f"Protected backing ({len(report.layers_protected)}): {list(report.layers_protected)} | "
+            f"Estimated E delta: {report.estimated_total_e_delta:+.3f} mm"
+        ),
+    ]
+
+    if report.project_settings_warning is not None:
+        lines.append(f".3mf warning: {report.project_settings_warning}")
+    elif report.project_settings:
+        pairs = ", ".join(f"{k}={v}" for k, v in report.project_settings.items())
+        lines.append(f".3mf settings: {pairs}")
+
+    if not report.layers:
+        return "\n".join(lines)
+
+    if all_layers:
+        selected_indices = list(range(len(report.layers)))
+    else:
+        notable = {
+            idx for idx, row in enumerate(report.layers) if row.status != "-"
+        }
+        if not notable:
+            lines.append("Layers: (no transition layers detected; use --all-layers to show all)")
+            return "\n".join(lines)
+        expanded: set[int] = set()
+        for idx in notable:
+            expanded.add(idx)
+            if idx - 1 >= 0:
+                expanded.add(idx - 1)
+            if idx + 1 < len(report.layers):
+                expanded.add(idx + 1)
+        selected_indices = sorted(expanded)
+
+    header = (
+        f"{'Layer':>5}  {'Z(mm)':>7}  {'SparseE':>8}  {'IntBrgE':>8}  "
+        f"{'SolidE':>8}  {'TopE':>8}  {'Mult':>6}  Status"
+    )
+    lines.append("")
+    lines.append(header)
+    lines.append("-" * len(header))
+
+    prev_idx: int | None = None
+    if selected_indices[0] > 0:
+        lines.append("  ...")
+    for pos in selected_indices:
+        if prev_idx is not None and pos > prev_idx + 1:
+            lines.append("  ...")
+        row = report.layers[pos]
+        z_str = f"{row.z_height:.2f}" if row.z_height is not None else "   n/a"
+        lines.append(
+            f"{row.index:>5}  {z_str:>7}  {row.sparse_infill_e:>8.2f}  "
+            f"{row.internal_bridge_e:>8.2f}  {row.solid_infill_e:>8.2f}  "
+            f"{row.top_surface_e:>8.2f}  {row.flow_mult:>6.3f}  {row.status}"
+        )
+        prev_idx = pos
+    if selected_indices[-1] < len(report.layers) - 1:
+        lines.append("  ...")
+
+    return "\n".join(lines)

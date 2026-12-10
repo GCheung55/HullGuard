@@ -2,6 +2,13 @@
 
 from hullguard.analyzer import analyze_stream
 from hullguard.config import HullGuardConfig
+from hullguard.inspector import (
+    InspectionReport,
+    LayerDiagnostic,
+    format_inspection_report,
+    inspect_gcode_file,
+    read_3mf_settings,
+)
 from hullguard.models import (
     ExtrusionMode,
     LayerStats,
@@ -16,6 +23,7 @@ from hullguard.rewriter import rewrite_stream
 from hullguard.solver import (
     compute_layer_flow_multipliers,
     detect_transition_layers,
+    diagnose_layer_flow_multipliers,
     partition_z_segments,
 )
 
@@ -24,6 +32,8 @@ __version__ = "0.0.3"
 __all__ = [
     "ExtrusionMode",
     "HullGuardConfig",
+    "InspectionReport",
+    "LayerDiagnostic",
     "LayerStats",
     "ParsedLine",
     "PipelineResult",
@@ -34,9 +44,13 @@ __all__ = [
     "analyze_stream",
     "compute_layer_flow_multipliers",
     "detect_transition_layers",
+    "diagnose_layer_flow_multipliers",
+    "format_inspection_report",
+    "inspect_gcode_file",
     "parse_line",
     "partition_z_segments",
     "process_gcode_file",
+    "read_3mf_settings",
     "rewrite_stream",
 ]
 

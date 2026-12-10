@@ -43,17 +43,20 @@ def partition_z_segments(stats: Sequence[LayerStats]) -> list[list[LayerStats]]:
     return segments
 
 
-def compute_layer_flow_multipliers(
+def diagnose_layer_flow_multipliers(
     stats: Sequence[LayerStats], cfg: HullGuardConfig
-) -> dict[int, float]:
-    """Compute per-layer internal solid-infill flow multipliers keyed by global index."""
+) -> tuple[dict[int, float], dict[int, str]]:
+    """Compute per-layer flow multipliers and diagnostic status reasons."""
     multipliers: dict[int, float] = {}
+    reasons: dict[int, str] = {}
 
-    def _record_min(idx: int, mult: float) -> None:
+    def _record_min(idx: int, mult: float, reason: str) -> None:
         if mult >= 1.0:
             return
         prev = multipliers.get(idx)
         multipliers[idx] = mult if prev is None else min(prev, mult)
+        if reason == "PRIMARY" or idx not in reasons:
+            reasons[idx] = reason
 
     for seg in partition_z_segments(stats):
         primary: list[int] = []
@@ -90,8 +93,8 @@ def compute_layer_flow_multipliers(
         # Non-cascading propagation over frozen primary trigger indices
         for i in primary:
             if cfg.attenuate_transition_bridges and seg[i - 1].internal_bridge_e > 0.0:
-                _record_min(seg[i - 1].index, cfg.solid_flow_mult)
-            _record_min(seg[i].index, cfg.solid_flow_mult)
+                _record_min(seg[i - 1].index, cfg.solid_flow_mult, "BRIDGE")
+            _record_min(seg[i].index, cfg.solid_flow_mult, "PRIMARY")
 
             for offset in range(1, cfg.propagate_layers + 1):
                 target_idx = i + offset
@@ -105,15 +108,24 @@ def compute_layer_flow_multipliers(
                     )
                 else:
                     mult = cfg.solid_flow_mult
-                _record_min(seg[target_idx].index, mult)
+                _record_min(seg[target_idx].index, mult, "PROPAGATED")
 
         if cfg.preserve_top_backing_layer:
             for k in range(len(seg) - 1):
                 next_top = seg[k + 1].top_surface_e
                 cur_base = max(seg[k].solid_infill_e, seg[k].internal_bridge_e, 4.0)
                 if next_top > 0.0 and next_top >= 0.25 * cur_base:
-                    multipliers.pop(seg[k].index, None)
+                    if multipliers.pop(seg[k].index, None) is not None:
+                        reasons[seg[k].index] = "PROTECTED_TOP_BACKING"
 
+    return multipliers, reasons
+
+
+def compute_layer_flow_multipliers(
+    stats: Sequence[LayerStats], cfg: HullGuardConfig
+) -> dict[int, float]:
+    """Compute per-layer internal solid-infill flow multipliers keyed by global index."""
+    multipliers, _ = diagnose_layer_flow_multipliers(stats, cfg)
     return multipliers
 
 

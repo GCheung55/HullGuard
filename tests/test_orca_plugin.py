@@ -120,6 +120,7 @@ def test_headless_isolation_without_orca() -> None:
         "hullguard.solver",
         "hullguard.rewriter",
         "hullguard.pipeline",
+        "hullguard.inspector",
         "hullguard.cli",
     ]
     for mod in core_modules:

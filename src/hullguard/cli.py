@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from hullguard.config import HullGuardConfig
+from hullguard.inspector import format_inspection_report, inspect_gcode_file
 from hullguard.models import PipelineStatus
 from hullguard.pipeline import process_gcode_file
 
@@ -60,12 +61,50 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Re-run HullGuard on the output and verify SKIPPED + byte-for-byte identity.",
     )
+    parser.add_argument(
+        "--inspect",
+        action="store_true",
+        help="Analyze input G-code (and optional --3mf) without modifying any file.",
+    )
+    parser.add_argument(
+        "--3mf",
+        dest="threemf_path",
+        default=None,
+        help="Optional OrcaSlicer .3mf archive to include slicer settings in --inspect output.",
+    )
+    parser.add_argument(
+        "--all-layers",
+        action="store_true",
+        help="Include every layer in --inspect output (not just transition neighborhoods).",
+    )
+    parser.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        help="Emit machine-readable JSON for --inspect mode.",
+    )
     return parser
 
 
 def _resolve_io_paths(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> tuple[Path, Path | None]:
+    if args.inspect:
+        if args.output_path is not None or args.in_place or args.verify_idempotent:
+            parser.error(
+                "--inspect is read-only and cannot be combined with --out, --in-place, or --verify-idempotent"
+            )
+        if args.gcode_path is not None and args.input_path is not None:
+            parser.error("Provide either positional gcode_path or --in <input.gcode>, not both")
+        if args.gcode_path is not None:
+            return Path(args.gcode_path), None
+        if args.input_path is not None:
+            return Path(args.input_path), None
+        parser.error("Provide either positional gcode_path or --in <input.gcode> with --inspect")
+
+    if args.threemf_path is not None or args.all_layers or args.as_json:
+        parser.error("--3mf, --all-layers, and --json require --inspect")
+
     if args.gcode_path is not None:
         if args.input_path is not None or args.output_path is not None or args.in_place:
             parser.error(
@@ -105,6 +144,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             raw_cfg["solid_flow_mult"] = args.solid_flow_mult
 
         cfg = HullGuardConfig.from_mapping(raw_cfg)
+        if args.inspect:
+            report = inspect_gcode_file(
+                in_path, cfg, threemf_path=args.threemf_path
+            )
+            if args.as_json:
+                print(json.dumps(report.to_dict(), indent=2))
+            else:
+                print(format_inspection_report(report, all_layers=args.all_layers))
+            return 0
+
         result = process_gcode_file(in_path, cfg, output_path=out_path)
 
         if args.verify_idempotent:
