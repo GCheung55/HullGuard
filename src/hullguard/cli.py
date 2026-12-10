@@ -135,7 +135,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         raw_cfg: dict[str, Any] = {}
         if args.config_path is not None:
-            parsed_json = json.loads(Path(args.config_path).read_text(encoding="utf-8"))
+            parsed_json = json.loads(
+                Path(args.config_path).read_text(encoding="utf-8-sig")
+            )
             if not isinstance(parsed_json, dict):
                 raise ValueError("Configuration JSON file must contain a top-level object")
             raw_cfg.update(parsed_json)

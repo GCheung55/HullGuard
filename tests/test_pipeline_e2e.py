@@ -219,6 +219,25 @@ class TestCli:
         assert "flagged=[4]" in proc.stdout
         assert "scaled=2" in proc.stdout
 
+    def test_config_with_utf8_bom_succeeds(self, tmp_path: Path) -> None:
+        out = tmp_path / "bom_out.gcode"
+        cfg_bom = tmp_path / "cfg_bom.json"
+        cfg_bom.write_bytes(("\ufeff" + json.dumps({"propagate_layers": 0})).encode("utf-8"))
+
+        rc = cli_main(
+            [
+                "--in",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--out",
+                str(out),
+                "--config",
+                str(cfg_bom),
+                "--verify-idempotent",
+            ]
+        )
+        assert rc == 0
+        assert out.exists()
+
     @pytest.mark.parametrize(
         "bad_argv",
         [
