@@ -13,6 +13,7 @@ keywords = ["orcaslicer", "3d-printing", "gcode", "benchy", "plugin"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "build>=1.2"]
+ui = ["playwright>=1.50"]
 
 [project.scripts]
 hullguard = "hullguard.cli:main"
@@ -26,3 +27,4 @@ packages = ["src/hullguard"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = ["browser: Playwright Chromium behavioral tests for the custom config UI"]

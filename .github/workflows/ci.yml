@@ -87,3 +87,34 @@ jobs:
                   check=True,
               )
           PY
+
+  ui-browser-tests:
+    name: UI Browser Tests (Playwright Chromium)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install project, dev, and UI test dependencies
+        run: uv sync --extra dev --extra ui --python 3.12
+
+      - name: Cache Playwright Chromium browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+
+      - name: Install Chromium for Playwright
+        run: uv run --no-sync playwright install chromium --with-deps
+
+      - name: Run Playwright browser behavioral tests
+        run: uv run --no-sync python -m pytest -v -rs tests/test_config_ui_browser.py
