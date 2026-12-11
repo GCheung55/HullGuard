@@ -173,6 +173,13 @@ def test_config_ui_imports_without_orca_dependency() -> None:
     assert "hullguard.config_ui" in sys.modules
 
 
+def test_flow_text_input_syncs_slider_value() -> None:
+    rendered = render_config_ui()
+    assert "slider.value = String(parsed);" in rendered
+    assert "flowCtrl.slider.value = String(flowVal);" in rendered
+    assert "var flowStr = String(" in rendered
+
+
 def test_switch_click_syncs_aria_checked_attribute() -> None:
     rendered = render_config_ui()
     assert 'switchBtn.setAttribute("aria-checked", next ? "true" : "false");' in rendered
