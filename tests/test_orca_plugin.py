@@ -144,7 +144,8 @@ def test_plugin_registration_and_top_level_exports(
 
     defaults = cap.get_default_config()
     assert json.loads(json.dumps(defaults)) == defaults
-    assert defaults["enable_flow_attenuation"] is True
+    assert defaults["enabled"] is True
+    assert "enable_flow_attenuation" not in defaults
     assert defaults["m82_resync_mode"] == "local_g92"
 
 
@@ -220,6 +221,58 @@ def test_config_resolution_overrides_empty_and_disabled(
     )
     assert res_dis.kind == "skipped"
     assert target3.read_bytes() == orig
+
+
+def test_legacy_config_migration_and_unknown_key_failure(
+    mock_orca: types.SimpleNamespace, tmp_path: Path
+) -> None:
+    cap_cls = mock_orca.plugin_mod.HullGuardCapability
+
+    # 1. Legacy v0.0.2/v0.0.3 config with deprecated speed keys applies cleanly
+    applied_target = tmp_path / "legacy_apply.gcode"
+    shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", applied_target)
+    legacy_apply = {
+        "enable_flow_attenuation": True,
+        "enable_speed_smoothing": True,
+        "max_z_speed_step_mm_s": 25.0,
+        "min_outer_wall_speed_mm_s": 40.0,
+        "min_speed_anchor_layer": 2,
+        "outer_wall_types": ["Outer wall"],
+        "solid_flow_mult": 0.90,
+        "propagate_layers": 0,
+    }
+    res_ok = cap_cls(json.dumps(legacy_apply)).execute(
+        mock_orca.Context(_FakeStep.psGCodePostProcess, str(applied_target))
+    )
+    assert res_ok.kind == "success"
+    assert "flagged=[4]" in res_ok.message
+
+    # 2. Legacy enable_flow_attenuation=False folds into enabled=False (SKIPPED)
+    skipped_target = tmp_path / "legacy_disabled.gcode"
+    shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", skipped_target)
+    orig = skipped_target.read_bytes()
+    res_skip = cap_cls(
+        json.dumps(
+            {
+                "enabled": True,
+                "enable_flow_attenuation": False,
+                "enable_speed_smoothing": False,
+            }
+        )
+    ).execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(skipped_target)))
+    assert res_skip.kind == "skipped"
+    assert skipped_target.read_bytes() == orig
+
+    # 3. Unknown key alongside deprecated keys still fails closed with RecoverableError
+    err_target = tmp_path / "legacy_unknown.gcode"
+    shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", err_target)
+    err_orig = err_target.read_bytes()
+    res_err = cap_cls(
+        json.dumps({"enable_speed_smoothing": True, "unknown_future_key": 123})
+    ).execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(err_target)))
+    assert res_err.kind == "failure"
+    assert res_err.error_code is _FakePluginResult.RecoverableError
+    assert err_target.read_bytes() == err_orig
 
 
 def test_binary_bgcode_skipped_not_failure(

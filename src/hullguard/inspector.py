@@ -169,7 +169,7 @@ def inspect_gcode_file(
         )
 
     multipliers, reasons = diagnose_layer_flow_multipliers(stats, cfg)
-    if not cfg.enabled or not cfg.enable_flow_attenuation or cfg.solid_flow_mult >= 1.0:
+    if not cfg.enabled or cfg.solid_flow_mult >= 1.0:
         effective_mults: dict[int, float] = {}
         effective_reasons: dict[int, str] = {}
     else:
@@ -218,9 +218,9 @@ def inspect_gcode_file(
     elif not cfg.enabled:
         status = "skipped"
         reason = "HullGuard disabled in configuration"
-    elif not cfg.enable_flow_attenuation or cfg.solid_flow_mult >= 1.0:
+    elif cfg.solid_flow_mult >= 1.0:
         status = "skipped"
-        reason = "Flow attenuation disabled or multiplier is 1.0"
+        reason = "Flow multiplier is 1.0 (no attenuation)"
     elif len(flagged_indices) == 0:
         status = "skipped"
         reason = "No transition layers required"

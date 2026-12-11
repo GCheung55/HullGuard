@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from hullguard.config import HullGuardConfig
+from hullguard.config import HullGuardConfig, migrate_config
 from hullguard.inspector import format_inspection_report, inspect_gcode_file
 from hullguard.models import PipelineStatus
 from hullguard.pipeline import process_gcode_file
@@ -134,18 +134,30 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         raw_cfg: dict[str, Any] = {}
+        removed_keys: list[str] = []
+        folded_disabled = False
         if args.config_path is not None:
             parsed_json = json.loads(
                 Path(args.config_path).read_text(encoding="utf-8-sig")
             )
             if not isinstance(parsed_json, dict):
                 raise ValueError("Configuration JSON file must contain a top-level object")
-            raw_cfg.update(parsed_json)
+            folded_disabled = parsed_json.get("enable_flow_attenuation") is False
+            migrated_cfg, removed_keys = migrate_config(parsed_json)
+            raw_cfg.update(migrated_cfg)
 
         if args.solid_flow_mult is not None:
             raw_cfg["solid_flow_mult"] = args.solid_flow_mult
 
         cfg = HullGuardConfig.from_mapping(raw_cfg)
+        if removed_keys:
+            note = (
+                "hullguard deprecation notice: ignored deprecated config key(s): "
+                + ", ".join(removed_keys)
+            )
+            if folded_disabled:
+                note += " (folded enable_flow_attenuation=false -> enabled=false)"
+            print(note, file=sys.stderr)
         if args.inspect:
             report = inspect_gcode_file(
                 in_path, cfg, threemf_path=args.threemf_path

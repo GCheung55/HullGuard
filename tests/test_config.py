@@ -19,7 +19,9 @@ from hullguard import (
     PipelineStatus,
     RewriteCounters,
     RewriteState,
+    migrate_config,
 )
+from hullguard.config import DEPRECATED_CONFIG_KEYS, config_validation_metadata
 
 
 def test_version_and_exports() -> None:
@@ -36,12 +38,12 @@ def test_version_and_exports() -> None:
 
 def test_default_config_values() -> None:
     cfg = HullGuardConfig()
+    assert len(dataclasses.fields(HullGuardConfig)) == 13
     assert cfg.enabled is True
     assert cfg.min_solid_e_mm == 15.0
     assert cfg.solid_jump_ratio == 2.5
     assert cfg.min_prev_sparse_e_mm == 0.5
     assert cfg.propagate_layers == 2
-    assert cfg.enable_flow_attenuation is True
     assert cfg.attenuate_transition_bridges is True
     assert cfg.preserve_top_backing_layer is True
     assert cfg.enable_graduated_flow_decay is True
@@ -124,7 +126,6 @@ def test_int_fields_reject_bool_float_and_wrong_types(
     "field_name",
     [
         "enabled",
-        "enable_flow_attenuation",
         "attenuate_transition_bridges",
         "preserve_top_backing_layer",
         "enable_graduated_flow_decay",
@@ -219,6 +220,100 @@ def test_from_mapping_rejects_unknown_keys_and_bad_list_types() -> None:
 
     with pytest.raises(ValueError, match="list or tuple"):
         HullGuardConfig.from_mapping({"excluded_surface_types": 123})
+
+
+def test_migrate_config_semantics_and_fail_closed_unknown_keys() -> None:
+    raw = {
+        "enabled": True,
+        "enable_flow_attenuation": False,
+        "enable_speed_smoothing": True,
+        "solid_flow_mult": 0.85,
+    }
+    snapshot = dict(raw)
+    cleaned, removed = migrate_config(raw)
+    assert raw == snapshot  # Input mapping must not be mutated
+    assert cleaned == {"enabled": False, "solid_flow_mult": 0.85}
+    assert removed == ["enable_flow_attenuation", "enable_speed_smoothing"]
+
+    # Omitted `enabled` still folds `enable_flow_attenuation=False` -> `enabled=False`
+    cleaned_omitted, removed_omitted = migrate_config({"enable_flow_attenuation": False})
+    assert cleaned_omitted == {"enabled": False}
+    assert removed_omitted == ["enable_flow_attenuation"]
+
+    # `enable_flow_attenuation=True` does not override explicit `enabled=False`
+    cleaned_preserve, _ = migrate_config(
+        {"enabled": False, "enable_flow_attenuation": True}
+    )
+    assert cleaned_preserve == {"enabled": False}
+
+    # All 6 deprecated keys are stripped cleanly
+    all_deprecated = {key: True for key in DEPRECATED_CONFIG_KEYS}
+    assert len(DEPRECATED_CONFIG_KEYS) == 6
+    cleaned_all, removed_all = migrate_config(all_deprecated)
+    assert cleaned_all == {}
+    assert removed_all == sorted(DEPRECATED_CONFIG_KEYS)
+
+    # Unrecognized non-deprecated keys remain intact so from_mapping stays fail-closed
+    cleaned_typo, removed_typo = migrate_config(
+        {"enable_speed_smoothing": False, "typo_key": 123}
+    )
+    assert removed_typo == ["enable_speed_smoothing"]
+    assert cleaned_typo == {"typo_key": 123}
+    with pytest.raises(ValueError, match="Unknown"):
+        HullGuardConfig.from_mapping(cleaned_typo)
+
+    with pytest.raises(ValueError, match="mapping"):
+        migrate_config(["not-a-mapping"])  # type: ignore[arg-type]
+
+
+def test_config_validation_metadata_structure_and_parity() -> None:
+    meta = config_validation_metadata()
+    round_tripped = json.loads(json.dumps(meta))
+    assert round_tripped == meta
+
+    field_names = [f.name for f in dataclasses.fields(HullGuardConfig)]
+    assert list(meta["fields"].keys()) == field_names
+    assert len(meta["fields"]) == 13
+
+    defaults = HullGuardConfig().to_dict()
+    for name in field_names:
+        assert meta["fields"][name]["default"] == defaults[name]
+
+    assert meta["fields"]["enabled"] == {"default": True, "kind": "bool"}
+    assert meta["fields"]["propagate_layers"] == {
+        "default": 2,
+        "kind": "int",
+        "min_val": 0,
+        "max_val": 10,
+    }
+    assert meta["fields"]["solid_flow_mult"] == {
+        "default": 0.9,
+        "kind": "float",
+        "min_val": 0.75,
+        "max_val": 1.0,
+    }
+    assert meta["fields"]["m82_resync_mode"] == {
+        "default": "local_g92",
+        "kind": "enum",
+        "choices": ["local_g92", "offset_propagate"],
+    }
+    assert meta["fields"]["target_solid_types"] == {
+        "default": ["Internal solid infill"],
+        "kind": "str_list",
+        "allow_empty": False,
+    }
+    assert meta["fields"]["excluded_surface_types"] == {
+        "default": ["Top surface", "Bottom surface"],
+        "kind": "str_list",
+        "allow_empty": True,
+    }
+    assert meta["cross_field_rules"] == [
+        {
+            "rule": "disjoint_casefold",
+            "fields": ["target_solid_types", "excluded_surface_types"],
+        }
+    ]
+    assert meta["deprecated_keys"] == sorted(DEPRECATED_CONFIG_KEYS)
 
 
 def test_models_defaults_and_immutability() -> None:

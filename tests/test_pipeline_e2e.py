@@ -116,7 +116,7 @@ class TestProcessGcodeFileE2E:
         assert res_u.status is PipelineStatus.SKIPPED
         assert uniform.read_text(encoding="utf-8") == uniform_txt
 
-        # 6. Flow attenuation disabled (or mult == 1.0) -> skips even with deck jump
+        # 6. Neutral flow multiplier (mult == 1.0) -> skips even with deck jump
         res_noop = process_gcode_file(src, HullGuardConfig(solid_flow_mult=1.0))
         assert res_noop.status is PipelineStatus.SKIPPED
         assert src.read_bytes() == orig_bytes
@@ -264,6 +264,80 @@ class TestCli:
         bad_gcode = tmp_path / "bad.gcode"
         bad_gcode.write_text("M83\n;LAYER_CHANGE\nG1 X10 Ebad\n", encoding="utf-8")
         assert cli_main([str(bad_gcode)]) == 1
+
+    def test_cli_migrates_legacy_config_with_stderr_notice(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # 1. Legacy v0.0.2/v0.0.3 config succeeds and prints deprecation notice to stderr
+        out_applied = tmp_path / "legacy_applied.gcode"
+        legacy_cfg = tmp_path / "legacy_cfg.json"
+        legacy_cfg.write_text(
+            json.dumps(
+                {
+                    "enable_flow_attenuation": True,
+                    "enable_speed_smoothing": True,
+                    "propagate_layers": 0,
+                }
+            ),
+            encoding="utf-8",
+        )
+        rc_ok = cli_main(
+            [
+                "--in",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--out",
+                str(out_applied),
+                "--config",
+                str(legacy_cfg),
+            ]
+        )
+        assert rc_ok == 0
+        captured_ok = capsys.readouterr()
+        assert "applied" in captured_ok.out
+        assert "deprecation notice" in captured_ok.err
+        assert "enable_flow_attenuation" in captured_ok.err
+        assert "enable_speed_smoothing" in captured_ok.err
+
+        # 2. Legacy enable_flow_attenuation=False folds into enabled=False and skips
+        out_skipped = tmp_path / "legacy_skipped.gcode"
+        legacy_off_cfg = tmp_path / "legacy_off.json"
+        legacy_off_cfg.write_text(
+            json.dumps({"enabled": True, "enable_flow_attenuation": False}),
+            encoding="utf-8",
+        )
+        rc_skip = cli_main(
+            [
+                "--in",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--out",
+                str(out_skipped),
+                "--config",
+                str(legacy_off_cfg),
+            ]
+        )
+        assert rc_skip == 0
+        captured_skip = capsys.readouterr()
+        assert "skipped" in captured_skip.out
+        assert "enable_flow_attenuation=false -> enabled=false" in captured_skip.err
+        assert out_skipped.read_bytes() == (FIXTURES_DIR / "benchy_klipper.gcode").read_bytes()
+
+        # 3. Unrecognized key fails closed with exit code 1
+        unknown_cfg = tmp_path / "unknown_cfg.json"
+        unknown_cfg.write_text(
+            json.dumps({"enable_speed_smoothing": False, "unknown_key": 1}),
+            encoding="utf-8",
+        )
+        rc_err = cli_main(
+            [
+                "--in",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--out",
+                str(tmp_path / "unused.gcode"),
+                "--config",
+                str(unknown_cfg),
+            ]
+        )
+        assert rc_err == 1
 
 
 class TestStreamingMemory:

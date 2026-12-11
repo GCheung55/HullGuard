@@ -1,7 +1,7 @@
 """HullGuard: OrcaSlicer post-processing plugin and CLI for Benchy hull-line mitigation."""
 
 from hullguard.analyzer import analyze_stream
-from hullguard.config import HullGuardConfig
+from hullguard.config import HullGuardConfig, migrate_config
 from hullguard.inspector import (
     InspectionReport,
     LayerDiagnostic,
@@ -47,6 +47,7 @@ __all__ = [
     "diagnose_layer_flow_multipliers",
     "format_inspection_report",
     "inspect_gcode_file",
+    "migrate_config",
     "parse_line",
     "partition_z_segments",
     "process_gcode_file",

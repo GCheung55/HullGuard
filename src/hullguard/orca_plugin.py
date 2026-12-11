@@ -8,7 +8,7 @@ from typing import Any
 
 import orca
 
-from hullguard.config import HullGuardConfig
+from hullguard.config import HullGuardConfig, migrate_config
 from hullguard.models import PipelineStatus
 from hullguard.pipeline import process_gcode_file
 
@@ -39,7 +39,8 @@ class HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase):
         if not isinstance(decoded, dict):
             raise ValueError("Plugin configuration JSON must be an object")
 
-        merged = {**self.get_default_config(), **decoded}
+        migrated, _ = migrate_config(decoded)
+        merged = {**self.get_default_config(), **migrated}
         return HullGuardConfig.from_mapping(merged)
 
     def execute(self, ctx: orca.slicing.SlicingPipelineContext) -> orca.ExecutionResult:

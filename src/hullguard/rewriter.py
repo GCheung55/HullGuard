@@ -244,8 +244,7 @@ def rewrite_stream(
                 scale = (
                     layer_mult
                     if (
-                        cfg.enable_flow_attenuation
-                        and not state.in_wipe
+                        not state.in_wipe
                         and layer_mult is not None
                         and state.current_type in effective_target_solid
                         and is_extruding_xy
