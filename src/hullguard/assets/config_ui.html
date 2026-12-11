@@ -1298,6 +1298,11 @@
             if (hostContext.readOnly) return;
             delete loadedErrors[field.name];
             values[field.name] = numInput.value;
+            var trimmed = numInput.value.trim();
+            var parsed = trimmed ? Number(trimmed) : NaN;
+            if (Number.isFinite(parsed) && parsed >= field.min_val && parsed <= field.max_val) {
+              slider.value = String(parsed);
+            }
             onUserEdit();
           });
         } else if (field.kind === "bool") {
@@ -1740,13 +1745,23 @@
           }
         }
 
-        // Update flow relief badge for solid_flow_mult
+        // Update range slider & flow relief badge for solid_flow_mult
         var flowCtrl = controlsByField.solid_flow_mult;
         if (flowCtrl && flowCtrl.flowBadge) {
-          var flowVal = Number(String(values.solid_flow_mult).trim());
-          if (!loadedErrors.solid_flow_mult && Number.isFinite(flowVal)) {
+          var flowStr = String(
+            values.solid_flow_mult == null ? "" : values.solid_flow_mult
+          ).trim();
+          var flowVal = flowStr ? Number(flowStr) : NaN;
+          if (!loadedErrors.solid_flow_mult && flowStr && Number.isFinite(flowVal)) {
             var pct = Math.round((flowVal - 1.0) * 100);
             flowCtrl.flowBadge.textContent = (pct === 0 ? "0" : String(pct)) + "% flow";
+            if (
+              flowCtrl.slider &&
+              flowVal >= flowCtrl.field.min_val &&
+              flowVal <= flowCtrl.field.max_val
+            ) {
+              flowCtrl.slider.value = String(flowVal);
+            }
           } else {
             flowCtrl.flowBadge.textContent = "invalid";
           }
