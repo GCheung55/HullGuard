@@ -26,7 +26,6 @@ _INT_BOUNDS: dict[str, tuple[int, int]] = {
 
 _BOOL_FIELDS: tuple[str, ...] = (
     "enabled",
-    "enable_flow_attenuation",
     "attenuate_transition_bridges",
     "preserve_top_backing_layer",
     "enable_graduated_flow_decay",
@@ -39,6 +38,17 @@ _TUPLE_FIELDS: tuple[str, ...] = (
 )
 
 _NON_EMPTY_TUPLE_FIELDS: frozenset[str] = frozenset({"target_solid_types"})
+
+DEPRECATED_CONFIG_KEYS: frozenset[str] = frozenset(
+    {
+        "enable_flow_attenuation",
+        "enable_speed_smoothing",
+        "max_z_speed_step_mm_s",
+        "min_outer_wall_speed_mm_s",
+        "min_speed_anchor_layer",
+        "outer_wall_types",
+    }
+)
 
 
 def _validate_bool(name: str, value: Any) -> bool:
@@ -92,7 +102,6 @@ class HullGuardConfig:
     min_prev_sparse_e_mm: float = 0.5
     propagate_layers: int = 2
     # Flow attenuation
-    enable_flow_attenuation: bool = True
     attenuate_transition_bridges: bool = True
     preserve_top_backing_layer: bool = True
     enable_graduated_flow_decay: bool = True
@@ -184,3 +193,82 @@ class HullGuardConfig:
                 kwargs[key] = value
 
         return cls(**kwargs)
+
+
+def migrate_config(raw: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Return a cleaned shallow copy of `raw` with deprecated keys folded and stripped.
+
+    Does not mutate `raw`. If legacy `enable_flow_attenuation` is `False`, folds
+    `enabled = False` to preserve disabled intent before stripping deprecated keys.
+    Unrecognized non-deprecated keys remain intact so callers stay fail-closed.
+    """
+    if not isinstance(raw, Mapping):
+        raise ValueError(
+            f"Configuration payload must be a JSON object/mapping, "
+            f"got {type(raw).__name__}"
+        )
+
+    cleaned = dict(raw)
+    if raw.get("enable_flow_attenuation") is False:
+        cleaned["enabled"] = False
+
+    removed = sorted(key for key in cleaned if key in DEPRECATED_CONFIG_KEYS)
+    for key in removed:
+        cleaned.pop(key)
+
+    return (cleaned, removed)
+
+
+def config_validation_metadata() -> dict[str, Any]:
+    """Return machine-enforced defaults, bounds, choices, and cross-field rules."""
+    defaults = HullGuardConfig().to_dict()
+    field_meta: dict[str, dict[str, Any]] = {}
+
+    for f in fields(HullGuardConfig):
+        name = f.name
+        if name in _BOOL_FIELDS:
+            field_meta[name] = {
+                "default": defaults[name],
+                "kind": "bool",
+            }
+        elif name in _INT_BOUNDS:
+            low, high = _INT_BOUNDS[name]
+            field_meta[name] = {
+                "default": defaults[name],
+                "kind": "int",
+                "min_val": low,
+                "max_val": high,
+            }
+        elif name in _FLOAT_BOUNDS:
+            low, high = _FLOAT_BOUNDS[name]
+            field_meta[name] = {
+                "default": defaults[name],
+                "kind": "float",
+                "min_val": low,
+                "max_val": high,
+            }
+        elif name == "m82_resync_mode":
+            field_meta[name] = {
+                "default": defaults[name],
+                "kind": "enum",
+                "choices": sorted(_VALID_RESYNC_MODES),
+            }
+        elif name in _TUPLE_FIELDS:
+            field_meta[name] = {
+                "default": defaults[name],
+                "kind": "str_list",
+                "allow_empty": name not in _NON_EMPTY_TUPLE_FIELDS,
+            }
+        else:  # pragma: no cover - guarded by field parity
+            raise ValueError(f"Unhandled config field metadata: {name}")
+
+    return {
+        "fields": field_meta,
+        "cross_field_rules": [
+            {
+                "rule": "disjoint_casefold",
+                "fields": ["target_solid_types", "excluded_surface_types"],
+            }
+        ],
+        "deprecated_keys": sorted(DEPRECATED_CONFIG_KEYS),
+    }

@@ -196,6 +196,10 @@ class TestInspectGcodeFile:
         assert r_dis.status == "skipped"
         assert r_dis.layers_flagged == ()
 
+        r_neutral = inspect_gcode_file(klipper, HullGuardConfig(solid_flow_mult=1.0))
+        assert r_neutral.status == "skipped"
+        assert r_neutral.reason == "Flow multiplier is 1.0 (no attenuation)"
+
     def test_format_table_and_all_layers(self) -> None:
         report = inspect_gcode_file(
             FIXTURES_DIR / "benchy_klipper.gcode", HullGuardConfig()
