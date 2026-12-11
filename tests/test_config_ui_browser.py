@@ -1,0 +1,383 @@
+"""Playwright Chromium behavioral tests for HullGuard's custom HTML Config UI (Issue #15)."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+playwright_sync = pytest.importorskip("playwright.sync_api")
+
+from hullguard import HullGuardConfig, render_config_ui  # noqa: E402
+
+pytestmark = pytest.mark.browser
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PREVIEW_SCRIPT = REPO_ROOT / "scripts" / "preview_config_ui.py"
+
+
+@pytest.fixture(scope="session")
+def browser():  # type: ignore[no-untyped-def]
+    with playwright_sync.sync_playwright() as p:
+        chromium = p.chromium.launch(headless=True)
+        try:
+            yield chromium
+        finally:
+            chromium.close()
+
+
+@pytest.fixture()
+def page(browser):  # type: ignore[no-untyped-def]
+    context = browser.new_context()
+    pg = context.new_page()
+    try:
+        yield pg
+    finally:
+        context.close()
+
+
+def _disable_switch_transitions(page) -> None:  # type: ignore[no-untyped-def]
+    page.add_style_tag(content=".hg-switch, .hg-switch-thumb { transition: none !important; }")
+
+
+def test_all_five_switches_toggle_aria_checked_and_computed_styles(page) -> None:  # type: ignore[no-untyped-def]
+    page.set_content(render_config_ui())
+    _disable_switch_transitions(page)
+
+    # Expand Advanced Settings so all 5 switches are visible and clickable
+    page.locator("#advanced-details > summary").click()
+    assert page.locator("#advanced-details").evaluate("el => el.open") is True
+
+    switch_ids = [
+        "field-enabled",
+        "field-attenuate_transition_bridges",
+        "field-preserve_top_backing_layer",
+        "field-enable_graduated_flow_decay",
+        "field-emit_debug_comments",
+    ]
+    for switch_id in switch_ids:
+        btn = page.locator(f"#{switch_id}")
+        thumb = btn.locator(".hg-switch-thumb")
+
+        before = {
+            "checked": btn.get_attribute("aria-checked"),
+            "bg": btn.evaluate("el => getComputedStyle(el).backgroundColor"),
+            "tx": thumb.evaluate("el => getComputedStyle(el).transform"),
+        }
+
+        btn.click()
+        after_first = {
+            "checked": btn.get_attribute("aria-checked"),
+            "bg": btn.evaluate("el => getComputedStyle(el).backgroundColor"),
+            "tx": thumb.evaluate("el => getComputedStyle(el).transform"),
+        }
+
+        assert after_first["checked"] != before["checked"]
+        assert after_first["bg"] != before["bg"]
+        assert after_first["tx"] != before["tx"]
+
+        if switch_id == "field-enabled":
+            assert "enabled = false" in page.locator("#banners-region").inner_text()
+        else:
+            badge = page.locator("#badge-customized-count")
+            assert badge.is_visible()
+            assert badge.inner_text() == "1 customized"
+
+        btn.click()
+        after_second = {
+            "checked": btn.get_attribute("aria-checked"),
+            "bg": btn.evaluate("el => getComputedStyle(el).backgroundColor"),
+            "tx": thumb.evaluate("el => getComputedStyle(el).transform"),
+        }
+        assert after_second == before
+
+
+def test_solid_flow_mult_bidirectional_slider_and_text_sync(page) -> None:  # type: ignore[no-untyped-def]
+    page.set_content(render_config_ui())
+
+    num_input = page.locator("#field-solid_flow_mult")
+    slider = page.locator("#slider-solid_flow_mult")
+    flow_badge = page.locator(".hg-flow-badge")
+    err_el = page.locator("#err-solid_flow_mult")
+    save_btn = page.locator("#btn-save")
+
+    assert num_input.input_value() == "0.90"
+    assert slider.input_value() == "0.9"
+    assert flow_badge.inner_text() == "-10% flow"
+
+    # Text -> slider sync (2-decimal value)
+    num_input.fill("0.80")
+    assert slider.input_value() == "0.8"
+    assert flow_badge.inner_text() == "-20% flow"
+    assert save_btn.is_enabled()
+
+    # Preserve 3-decimal value unsnapped in text box while syncing slider
+    num_input.fill("0.875")
+    assert num_input.input_value() == "0.875"
+    assert slider.input_value() in ("0.87", "0.88")
+    assert save_btn.is_enabled()
+
+    # Out-of-range input preserves previous valid slider value, shows error, disables Save
+    prev_slider = slider.input_value()
+    num_input.fill("0.50")
+    assert slider.input_value() == prev_slider
+    assert err_el.is_visible()
+    assert err_el.inner_text() == "Must be between 0.75 and 1.00."
+    assert save_btn.is_disabled()
+
+    # Empty string renders "invalid" badge instead of "0% flow"
+    num_input.fill("")
+    assert flow_badge.inner_text() == "invalid"
+    assert err_el.is_visible()
+    assert save_btn.is_disabled()
+
+    # Slider -> text sync
+    slider.fill("0.95")
+    assert num_input.input_value() == "0.95"
+    assert flow_badge.inner_text() == "-5% flow"
+    assert save_btn.is_enabled()
+
+    # Neutral 1.00 triggers top inactive notice
+    num_input.fill("1.00")
+    assert "Flow multiplier is 1.00" in page.locator("#banners-region").inner_text()
+
+
+def test_cuj2_live_validation_int_nonempty_and_disjoint_overlap(page) -> None:  # type: ignore[no-untyped-def]
+    page.set_content(render_config_ui())
+
+    prop_input = page.locator("#field-propagate_layers")
+    prop_err = page.locator("#err-propagate_layers")
+    save_btn = page.locator("#btn-save")
+
+    for bad_int in ("1.5", "", "-1", "11"):
+        prop_input.fill(bad_int)
+        assert prop_err.is_visible()
+        assert prop_input.get_attribute("aria-invalid") == "true"
+        assert save_btn.is_disabled()
+
+    prop_input.fill("1")
+    assert prop_err.is_hidden()
+    assert save_btn.is_enabled()
+
+    # Open Advanced -> Expert/Caution validation
+    page.locator("#advanced-details > summary").click()
+    target_area = page.locator("#field-target_solid_types")
+    excl_area = page.locator("#field-excluded_surface_types")
+    adv_err_badge = page.locator("#badge-advanced-errors")
+
+    # Non-empty requirement on target_solid_types
+    target_area.fill("   \n  ")
+    assert page.locator("#err-target_solid_types").is_visible()
+    assert adv_err_badge.inner_text() == "1 error"
+    assert save_btn.is_disabled()
+
+    # Case-insensitive overlap flags BOTH textareas simultaneously
+    target_area.fill("Internal solid infill\ntop surface")
+    assert target_area.get_attribute("aria-invalid") == "true"
+    assert excl_area.get_attribute("aria-invalid") == "true"
+    assert "top surface" in page.locator("#err-target_solid_types").inner_text().lower()
+    assert "top surface" in page.locator("#err-excluded_surface_types").inner_text().lower()
+    assert adv_err_badge.inner_text() == "2 errors"
+    assert save_btn.is_disabled()
+
+    # Fixing overlap re-enables Save and clears badge
+    target_area.fill("Internal solid infill")
+    assert target_area.get_attribute("aria-invalid") is None
+    assert excl_area.get_attribute("aria-invalid") is None
+    assert adv_err_badge.is_hidden()
+    assert save_btn.is_enabled()
+
+
+def test_cuj3_and_cuj5_legacy_migration_wrong_type_auto_expand_and_save(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    page.add_init_script(
+        """
+        window.__savedPayloads = [];
+        (function () {
+          var cfgCb = null;
+          var currentCfg = {
+            enable_speed_smoothing: false,
+            enable_flow_attenuation: false,
+            solid_flow_mult: 0.85,
+            target_solid_types: "Internal solid infill"
+          };
+          window.orca = {
+            getContext: function () {
+              return { scope: "global", readOnly: false, hasPresetOverride: false };
+            },
+            getConfig: function () { return Object.assign({}, currentCfg); },
+            saveConfig: function (payload) {
+              window.__savedPayloads.push(payload);
+              currentCfg = Object.assign({}, payload);
+              if (cfgCb) cfgCb(Object.assign({}, currentCfg));
+            },
+            restoreDefaults: function () {
+              currentCfg = {};
+              if (cfgCb) cfgCb({});
+            },
+            onConfig: function (cb) {
+              cfgCb = cb;
+              cb(Object.assign({}, currentCfg));
+            },
+            onTheme: function (_cb) {}
+          };
+        })();
+        """
+    )
+    ui_file = tmp_path / "ui_cuj3_5.html"
+    ui_file.write_text(render_config_ui(), encoding="utf-8")
+    page.goto(ui_file.as_uri())
+
+    assert page.locator("#badge-scope").inner_text() == "Plugins Dialog"
+    banners_text = page.locator("#banners-region").inner_text()
+    assert "enable_flow_attenuation" in banners_text
+    assert "enable_speed_smoothing" in banners_text
+    assert "Folded enable_flow_attenuation: false -> enabled: false." in banners_text
+    assert "enabled = false" in banners_text
+
+    # Folded enabled=false and auto-expanded Advanced on loaded wrong-type field
+    assert page.locator("#field-enabled").get_attribute("aria-checked") == "false"
+    assert page.locator("#advanced-details").evaluate("el => el.open") is True
+    assert page.locator("#badge-advanced-errors").inner_text() == "1 error"
+    assert page.locator("#err-target_solid_types").is_visible()
+    assert page.locator("#btn-save").is_disabled()
+
+    # Fix loaded wrong type and click Save -> clean 13-key payload persisted
+    page.locator("#field-target_solid_types").fill("Internal solid infill")
+    assert page.locator("#btn-save").is_enabled()
+    page.locator("#btn-save").click()
+
+    assert page.locator("#status-caption").inner_text() == "Saved"
+    saved_list = page.evaluate("() => window.__savedPayloads")
+    assert len(saved_list) == 1
+    saved = saved_list[0]
+    assert set(saved) == set(HullGuardConfig().to_dict())
+    assert saved["enabled"] is False
+    assert saved["solid_flow_mult"] == 0.85
+    assert saved["target_solid_types"] == ["Internal solid infill"]
+
+
+def test_cuj4_restore_undo_preset_override_readonly_and_live_theme(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    # 1. Global dialog: Restore Defaults + Undo + Undo dismissal on subsequent edit
+    page.set_content(render_config_ui())
+    mult = page.locator("#field-solid_flow_mult")
+    mult.fill("0.85")
+    page.locator("#btn-restore").click()
+    assert mult.input_value() == "0.90"
+    assert "Defaults loaded" in page.locator("#banners-region").inner_text()
+
+    undo_btn = page.locator("#btn-undo-restore")
+    assert undo_btn.is_visible()
+    undo_btn.click()
+    assert mult.input_value() == "0.85"
+    assert undo_btn.is_hidden()
+
+    # Restoring again then editing any field dismisses Undo automatically
+    page.locator("#btn-restore").click()
+    assert page.locator("#btn-undo-restore").is_visible()
+    mult.fill("0.88")
+    assert page.locator("#btn-undo-restore").is_hidden()
+
+    # 2. Preset scope + Read-Only preset + live onTheme("dark" | "light")
+    ctx2 = page.context.browser.new_context()
+    try:
+        p2 = ctx2.new_page()
+        p2.add_init_script(
+            """
+            window.__restoreCalls = 0;
+            (function () {
+              var cfgCb = null;
+              var themeCb = null;
+              var ctx = { scope: "preset", readOnly: false, hasPresetOverride: true };
+              var currentCfg = { solid_flow_mult: 0.85 };
+              window.orca = {
+                getContext: function () { return Object.assign({}, ctx); },
+                getConfig: function () { return Object.assign({}, currentCfg); },
+                saveConfig: function (obj) {
+                  currentCfg = Object.assign({}, obj);
+                  ctx.hasPresetOverride = true;
+                  if (cfgCb) cfgCb(Object.assign({}, currentCfg));
+                },
+                restoreDefaults: function () {
+                  window.__restoreCalls += 1;
+                  ctx.hasPresetOverride = false;
+                  currentCfg = {};
+                  if (cfgCb) cfgCb({});
+                },
+                onConfig: function (cb) {
+                  cfgCb = cb;
+                  cb(Object.assign({}, currentCfg));
+                },
+                onTheme: function (cb) { themeCb = cb; }
+              };
+              window.__hostTrigger = {
+                setTheme: function (t) { if (themeCb) themeCb(t); },
+                setReadOnly: function () { ctx.readOnly = true; cfgCb(currentCfg); }
+              };
+            })();
+            """
+        )
+        preset_file = tmp_path / "ui_preset.html"
+        preset_file.write_text(render_config_ui(), encoding="utf-8")
+        p2.goto(preset_file.as_uri())
+
+        assert p2.locator("#badge-scope").inner_text() == "Preset Override"
+        restore_btn = p2.locator("#btn-restore")
+        assert restore_btn.inner_text() == "Reset Preset Override"
+        assert restore_btn.is_enabled()
+
+        restore_btn.click()
+        assert p2.evaluate("() => window.__restoreCalls") == 1
+        assert p2.locator("#field-solid_flow_mult").input_value() == "0.90"
+        assert restore_btn.is_disabled()
+
+        # Live theme toggling
+        p2.evaluate('() => window.__hostTrigger.setTheme("dark")')
+        assert p2.locator("html").get_attribute("data-orca-theme") == "dark"
+        p2.evaluate('() => window.__hostTrigger.setTheme("light")')
+        assert p2.locator("html").get_attribute("data-orca-theme") == "light"
+
+        # Read-only system preset disables all controls
+        p2.evaluate("() => window.__hostTrigger.setReadOnly()")
+        assert p2.locator("#badge-scope").inner_text() == "Read-Only Preset"
+        assert p2.locator("#btn-save").is_disabled()
+        assert p2.locator("#btn-restore").is_disabled()
+        assert p2.locator("#field-solid_flow_mult").is_disabled()
+        assert p2.locator("#slider-solid_flow_mult").is_disabled()
+        assert p2.locator("#field-enabled").is_disabled()
+        assert p2.locator("#field-m82_resync_mode").is_disabled()
+        assert p2.locator("#field-target_solid_types").is_disabled()
+    finally:
+        ctx2.close()
+
+
+def test_preview_config_ui_script_output_in_chromium(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    spec = importlib.util.spec_from_file_location("hullguard_preview_script", PREVIEW_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    preview = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(preview)
+
+    out_html = tmp_path / "preview_cuj.html"
+    rc = preview.main(
+        [
+            "--config",
+            '{"enable_speed_smoothing": false, "enable_flow_attenuation": false, "solid_flow_mult": 0.50}',
+            "--scope",
+            "preset",
+            "--has-preset-override",
+            "--theme",
+            "dark",
+            "--out",
+            str(out_html),
+            "--no-open",
+        ]
+    )
+    assert rc == 0
+
+    page.goto(out_html.resolve().as_uri())
+    assert page.locator("html").get_attribute("data-orca-theme") == "dark"
+    assert page.locator("#badge-scope").inner_text() == "Preset Override"
+    banners = page.locator("#banners-region").inner_text()
+    assert "enable_flow_attenuation: false -> enabled: false" in banners
+    assert page.locator("#err-solid_flow_mult").inner_text() == "Must be between 0.75 and 1.00."
+    assert page.locator("#btn-save").is_disabled()
