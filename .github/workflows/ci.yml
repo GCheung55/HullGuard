@@ -77,7 +77,11 @@ jobs:
                   check=True,
               )
               subprocess.run(
-                  [str(vpy), "-c", "import hullguard; print(hullguard.__version__)"],
+                  [
+                      str(vpy),
+                      "-c",
+                      "import hullguard; print(hullguard.__version__); assert 'hullguard-schema' in hullguard.render_config_ui()",
+                  ],
                   cwd=td,
                   check=True,
               )

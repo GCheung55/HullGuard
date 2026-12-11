@@ -9,6 +9,7 @@ from typing import Any
 import orca
 
 from hullguard.config import HullGuardConfig, migrate_config
+from hullguard.config_ui import render_config_ui
 from hullguard.models import PipelineStatus
 from hullguard.pipeline import process_gcode_file
 
@@ -23,6 +24,14 @@ class HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase):
     def get_default_config(self) -> dict[str, Any]:
         """Return JSON-serializable default configuration dictionary."""
         return HullGuardConfig().to_dict()
+
+    def has_config_ui(self) -> bool:
+        """Declare that HullGuard provides a custom HTML configuration UI."""
+        return True
+
+    def get_config_ui(self) -> str:
+        """Return the self-contained HTML string for OrcaSlicer's config WebView."""
+        return render_config_ui()
 
     def _load_config(self) -> HullGuardConfig:
         raw = self.get_config()
