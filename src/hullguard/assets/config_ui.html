@@ -1,0 +1,2179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>HullGuard Configuration</title>
+  <script type="application/json" id="hullguard-schema">__HULLGUARD_SCHEMA_JSON__</script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --hg-radius: 0.45rem;
+      --hg-radius-md: 0.325rem;
+      --hg-radius-pill: 9999px;
+
+      --hg-bg: var(--orca-bg, #ffffff);
+      --hg-fg: var(--orca-fg, #0c0a09);
+      --hg-muted: var(--orca-muted, #79716b);
+      --hg-border: var(--orca-border, #e7e5e4);
+      --hg-accent: var(--orca-accent, #00786f);
+      --hg-accent-fg: var(--orca-accent-fg, #f0fdfa);
+      --hg-font: var(
+        --orca-font,
+        system-ui,
+        -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        Roboto,
+        sans-serif
+      );
+      --hg-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+      --hg-surface: #ffffff;
+      --hg-surface-low: #fafaf9;
+      --hg-surface-container: #f5f5f4;
+      --hg-secondary: #f4f4f5;
+      --hg-secondary-fg: #18181b;
+      --hg-input-border: #e7e5e4;
+      --hg-ring: #a6a09b;
+      --hg-accent-hover: #009689;
+      --hg-accent-tint: rgba(0, 150, 137, 0.10);
+      --hg-accent-ink: #00786f;
+
+      --hg-error: #e7000b;
+      --hg-on-error: #ffffff;
+      --hg-error-bg: #fde6e7;
+
+      --hg-caution-bg: rgba(255, 210, 48, 0.14);
+      --hg-caution-accent: #fe9a00;
+      --hg-caution-copper: #e17100;
+      --hg-caution-badge-bg: #ffd230;
+      --hg-caution-badge-fg: #1c1917;
+      --hg-caution-ink: #973c00;
+
+      --hg-switch-off-bg: #e7e5e4;
+      --hg-switch-thumb: #ffffff;
+      --hg-slider-track: #e7e5e4;
+      --hg-slider-border: #a6a09b;
+    }
+
+    html[data-orca-theme="light"] {
+      color-scheme: light;
+    }
+
+    html[data-orca-theme="dark"] {
+      color-scheme: dark;
+      --hg-bg: var(--orca-bg, #0c0a09);
+      --hg-fg: var(--orca-fg, #fafaf9);
+      --hg-muted: var(--orca-muted, #a6a09b);
+      --hg-border: var(--orca-border, rgba(255, 255, 255, 0.12));
+      --hg-accent: var(--orca-accent, #005f5a);
+      --hg-accent-fg: var(--orca-accent-fg, #f0fdfa);
+
+      --hg-surface: #1c1917;
+      --hg-surface-low: #1c1917;
+      --hg-surface-container: #292524;
+      --hg-secondary: #27272a;
+      --hg-secondary-fg: #fafafa;
+      --hg-input-border: rgba(255, 255, 255, 0.16);
+      --hg-ring: #79716b;
+      --hg-accent-hover: #00bba7;
+      --hg-accent-tint: rgba(0, 187, 167, 0.12);
+      --hg-accent-ink: #00bba7;
+
+      --hg-error: #ff6467;
+      --hg-on-error: #0c0a09;
+      --hg-error-bg: rgba(255, 100, 103, 0.14);
+
+      --hg-caution-bg: rgba(254, 154, 0, 0.12);
+      --hg-caution-accent: #fe9a00;
+      --hg-caution-copper: #e17100;
+      --hg-caution-badge-bg: #ffd230;
+      --hg-caution-badge-fg: #1c1917;
+      --hg-caution-ink: #ffd230;
+
+      --hg-switch-off-bg: #3e3c3a;
+      --hg-switch-thumb: #fafaf9;
+      --hg-slider-track: #292524;
+      --hg-slider-border: #79716b;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      html:not([data-orca-theme]) {
+        color-scheme: dark;
+        --hg-bg: var(--orca-bg, #0c0a09);
+        --hg-fg: var(--orca-fg, #fafaf9);
+        --hg-muted: var(--orca-muted, #a6a09b);
+        --hg-border: var(--orca-border, rgba(255, 255, 255, 0.12));
+        --hg-accent: var(--orca-accent, #005f5a);
+        --hg-accent-fg: var(--orca-accent-fg, #f0fdfa);
+
+        --hg-surface: #1c1917;
+        --hg-surface-low: #1c1917;
+        --hg-surface-container: #292524;
+        --hg-secondary: #27272a;
+        --hg-secondary-fg: #fafafa;
+        --hg-input-border: rgba(255, 255, 255, 0.16);
+        --hg-ring: #79716b;
+        --hg-accent-hover: #00bba7;
+        --hg-accent-tint: rgba(0, 187, 167, 0.12);
+        --hg-accent-ink: #00bba7;
+
+        --hg-error: #ff6467;
+        --hg-on-error: #0c0a09;
+        --hg-error-bg: rgba(255, 100, 103, 0.14);
+
+        --hg-caution-bg: rgba(254, 154, 0, 0.12);
+        --hg-caution-accent: #fe9a00;
+        --hg-caution-copper: #e17100;
+        --hg-caution-badge-bg: #ffd230;
+        --hg-caution-badge-fg: #1c1917;
+        --hg-caution-ink: #ffd230;
+
+        --hg-switch-off-bg: #3e3c3a;
+        --hg-switch-thumb: #fafaf9;
+        --hg-slider-track: #292524;
+        --hg-slider-border: #79716b;
+      }
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      box-shadow: none !important;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--hg-bg);
+      color: var(--hg-fg);
+      font-family: var(--hg-font);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+
+    .hg-container {
+      width: 100%;
+      max-width: 680px;
+      margin: 0 auto;
+      padding-inline: 20px;
+    }
+
+    /* Header */
+    .hg-header {
+      width: 100%;
+      background-color: var(--hg-surface-low);
+      border-bottom: 1px solid var(--hg-border);
+    }
+
+    .hg-header-inner {
+      padding-block: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .hg-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 24px;
+      letter-spacing: -0.015em;
+      color: var(--hg-fg);
+    }
+
+    .hg-subtitle {
+      margin: 4px 0 0;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--hg-muted);
+      max-width: 58ch;
+    }
+
+    .hg-header-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* Main */
+    .hg-main {
+      flex: 1;
+      padding-block: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .hg-banners {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .hg-banners:empty {
+      display: none;
+    }
+
+    .hg-alert {
+      width: 100%;
+      border: 1px solid var(--hg-border);
+      border-left-width: 3px;
+      border-radius: var(--hg-radius-md);
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      line-height: 18px;
+    }
+
+    .hg-alert-info {
+      background-color: var(--hg-surface-container);
+      border-left-color: var(--hg-ring);
+      color: var(--hg-fg);
+    }
+
+    .hg-alert-caution {
+      background-color: var(--hg-caution-bg);
+      border-left-color: var(--hg-caution-accent);
+      color: var(--hg-caution-ink);
+    }
+
+    .hg-alert-error {
+      background-color: var(--hg-error-bg);
+      border-color: var(--hg-error);
+      border-left-color: var(--hg-error);
+      color: var(--hg-error);
+    }
+
+    .hg-alert-content {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .hg-alert-icon {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    /* Badges & Inline Code */
+    .hg-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: var(--hg-radius);
+      border: 1px solid var(--hg-border);
+      background-color: var(--hg-surface);
+      color: var(--hg-fg);
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 14px;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hg-badge-preview {
+      border-color: var(--hg-caution-accent);
+      background-color: var(--hg-caution-bg);
+      color: var(--hg-caution-ink);
+      text-transform: uppercase;
+    }
+
+    .hg-badge-customized {
+      border-color: var(--hg-accent-hover);
+      background-color: var(--hg-accent-tint);
+      color: var(--hg-accent-ink);
+    }
+
+    .hg-badge-error {
+      border-color: var(--hg-error);
+      background-color: var(--hg-error);
+      color: var(--hg-on-error);
+    }
+
+    .hg-badge-caution {
+      border-color: var(--hg-caution-copper);
+      background-color: var(--hg-caution-badge-bg);
+      color: var(--hg-caution-badge-fg);
+      text-transform: uppercase;
+    }
+
+    .hg-code {
+      font-family: var(--hg-mono);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 16px;
+      padding: 1px 5px;
+      border-radius: var(--hg-radius-md);
+      border: 1px solid var(--hg-border);
+      background-color: var(--hg-surface-container);
+      color: var(--hg-muted);
+    }
+
+    /* Cards & Accordions */
+    .hg-card {
+      width: 100%;
+      background-color: var(--hg-surface);
+      border: 1px solid var(--hg-border);
+      border-radius: var(--hg-radius);
+      overflow: hidden;
+    }
+
+    .hg-card-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--hg-border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .hg-section-heading {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 20px;
+      letter-spacing: -0.005em;
+      color: var(--hg-fg);
+    }
+
+    .hg-section-desc {
+      margin: 0;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--hg-muted);
+    }
+
+    .hg-rows > .hg-row + .hg-row {
+      border-top: 1px solid var(--hg-border);
+    }
+
+    .hg-row {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .hg-row-split {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    @media (min-width: 520px) {
+      .hg-row-split {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+    }
+
+    .hg-field-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .hg-label-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .hg-label {
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 18px;
+      color: var(--hg-fg);
+      cursor: pointer;
+    }
+
+    .hg-desc {
+      margin: 0;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--hg-muted);
+    }
+
+    .hg-control-slot {
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+    }
+
+    @media (min-width: 520px) {
+      .hg-control-slot {
+        align-items: flex-end;
+      }
+    }
+
+    .hg-error-text {
+      margin: 0;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--hg-error);
+    }
+
+    /* Accordion */
+    .hg-details {
+      width: 100%;
+      background-color: var(--hg-surface);
+      border: 1px solid var(--hg-border);
+      border-radius: var(--hg-radius);
+      overflow: hidden;
+    }
+
+    .hg-summary {
+      list-style: none;
+      padding: 12px 16px;
+      background-color: var(--hg-surface-low);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 120ms ease;
+    }
+
+    .hg-summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .hg-summary:hover {
+      background-color: var(--hg-surface-container);
+    }
+
+    .hg-details[open] > .hg-summary {
+      border-bottom: 1px solid var(--hg-border);
+    }
+
+    .hg-summary-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .hg-summary-title {
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 20px;
+      letter-spacing: -0.005em;
+      color: var(--hg-fg);
+    }
+
+    .hg-summary-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .hg-chevron {
+      width: 16px;
+      height: 16px;
+      color: var(--hg-muted);
+      transition: transform 120ms ease;
+      flex-shrink: 0;
+    }
+
+    .hg-details[open] .hg-chevron {
+      transform: rotate(180deg);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .hg-details::details-content {
+        transition: block-size 160ms ease, content-visibility 160ms ease;
+        transition-behavior: allow-discrete;
+      }
+    }
+
+    .hg-group {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .hg-group + .hg-group {
+      border-top: 1px solid var(--hg-border);
+    }
+
+    .hg-group-title {
+      margin: 0;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 16px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--hg-muted);
+    }
+
+    .hg-group-rows > .hg-subrow + .hg-subrow {
+      border-top: 1px solid var(--hg-border);
+    }
+
+    .hg-subrow {
+      padding-block: 12px;
+    }
+
+    .hg-subrow:first-child {
+      padding-top: 0;
+    }
+
+    .hg-subrow:last-child {
+      padding-bottom: 0;
+    }
+
+    /* Expert / Caution Container */
+    .hg-expert-box {
+      background-color: var(--hg-caution-bg);
+      border: 1px solid var(--hg-border);
+      border-left: 3px solid var(--hg-caution-copper);
+      border-radius: var(--hg-radius-md);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .hg-caution-note {
+      margin: 0;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--hg-caution-ink);
+    }
+
+    /* Controls */
+    .hg-input,
+    .hg-select,
+    .hg-textarea {
+      background-color: var(--hg-surface);
+      color: var(--hg-fg);
+      border: 1px solid var(--hg-input-border);
+      border-radius: var(--hg-radius-md);
+      font-size: 13px;
+      line-height: 18px;
+      transition: border-color 120ms ease, background-color 120ms ease;
+    }
+
+    .hg-input {
+      width: 96px;
+      height: 36px;
+      padding: 6px 10px;
+      font-family: var(--hg-mono);
+      font-weight: 500;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hg-select {
+      min-width: 210px;
+      max-width: 100%;
+      height: 36px;
+      padding: 6px 10px;
+      font-family: var(--hg-font);
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .hg-textarea {
+      width: 100%;
+      min-height: 74px;
+      padding: 8px 10px;
+      font-family: var(--hg-mono);
+      font-weight: 500;
+      resize: vertical;
+    }
+
+    .hg-is-invalid {
+      border-color: var(--hg-error) !important;
+      color: var(--hg-error);
+    }
+
+    .hg-slider-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      padding-top: 4px;
+    }
+
+    input[type="range"].hg-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      flex: 1 1 180px;
+      height: 6px;
+      background-color: var(--hg-slider-track);
+      border: 1px solid var(--hg-slider-border);
+      border-radius: var(--hg-radius-pill);
+      accent-color: var(--hg-accent);
+      cursor: pointer;
+    }
+
+    input[type="range"].hg-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: var(--hg-radius-pill);
+      background-color: var(--hg-surface);
+      border: 2px solid var(--hg-accent-hover);
+      cursor: pointer;
+    }
+
+    input[type="range"].hg-slider::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: var(--hg-radius-pill);
+      background-color: var(--hg-surface);
+      border: 2px solid var(--hg-accent-hover);
+      cursor: pointer;
+    }
+
+    .hg-flow-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .hg-flow-badge {
+      height: 36px;
+      padding: 0 10px;
+      background-color: var(--hg-surface-container);
+      font-family: var(--hg-mono);
+    }
+
+    /* Switch */
+    .hg-switch {
+      display: inline-flex;
+      align-items: center;
+      width: 36px;
+      height: 20px;
+      padding: 0;
+      border-radius: var(--hg-radius-pill);
+      border: 2px solid transparent;
+      background-color: var(--hg-switch-off-bg);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 120ms ease;
+    }
+
+    .hg-switch[aria-checked="true"] {
+      background-color: var(--hg-accent);
+    }
+
+    .hg-switch-thumb {
+      pointer-events: none;
+      display: block;
+      width: 16px;
+      height: 16px;
+      border-radius: var(--hg-radius-pill);
+      background-color: var(--hg-switch-thumb);
+      transform: translateX(0);
+      transition: transform 120ms ease;
+    }
+
+    .hg-switch[aria-checked="true"] .hg-switch-thumb {
+      transform: translateX(16px);
+      background-color: var(--hg-accent-fg);
+    }
+
+    /* Buttons & Footer */
+    .hg-footer {
+      position: sticky;
+      bottom: 0;
+      z-index: 10;
+      width: 100%;
+      background-color: var(--hg-surface-low);
+      border-top: 1px solid var(--hg-border);
+    }
+
+    .hg-footer-inner {
+      padding-block: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .hg-footer-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .hg-btn {
+      min-height: 36px;
+      padding: 6px 14px;
+      border-radius: var(--hg-radius-md);
+      font-family: var(--hg-font);
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 18px;
+      cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    }
+
+    .hg-btn-primary {
+      background-color: var(--hg-accent);
+      border: 1px solid var(--hg-accent);
+      color: var(--hg-accent-fg);
+    }
+
+    .hg-btn-primary:hover:not(:disabled) {
+      background-color: var(--hg-accent-hover);
+      border-color: var(--hg-accent-hover);
+    }
+
+    .hg-btn-secondary {
+      background-color: var(--hg-secondary);
+      border: 1px solid var(--hg-border);
+      color: var(--hg-secondary-fg);
+    }
+
+    .hg-btn-secondary:hover:not(:disabled) {
+      background-color: var(--hg-surface-container);
+    }
+
+    .hg-btn-ghost {
+      min-height: 28px;
+      padding: 4px 10px;
+      background-color: transparent;
+      border: 1px solid var(--hg-border);
+      color: var(--hg-fg);
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+
+    .hg-btn-ghost:hover:not(:disabled) {
+      background-color: var(--hg-surface-container);
+    }
+
+    .hg-status-text {
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--hg-muted);
+    }
+
+    .hg-status-text[data-tone="error"] {
+      color: var(--hg-error);
+    }
+
+    .hg-status-text[data-tone="success"] {
+      color: var(--hg-accent-ink);
+    }
+
+    input:disabled,
+    select:disabled,
+    textarea:disabled,
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    :is(input, select, textarea, button, summary):focus-visible {
+      outline: 2px solid var(--hg-ring);
+      outline-offset: 2px;
+    }
+
+    .hg-hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <header class="hg-header">
+    <div class="hg-container hg-header-inner">
+      <div>
+        <h1 class="hg-title">HullGuard Configuration</h1>
+        <p class="hg-subtitle">
+          Attenuate internal solid-infill flow on sparse-to-solid transition layers to reduce the Benchy hull line.
+        </p>
+      </div>
+      <div class="hg-header-badges">
+        <span id="badge-scope" class="hg-badge">Plugins Dialog</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="hg-container hg-main">
+    <div id="banners-region" class="hg-banners" role="region" aria-label="Status notices" aria-live="polite"></div>
+
+    <form id="hullguard-form" novalidate>
+      <div style="display: flex; flex-direction: column; gap: 16px;">
+        <section class="hg-card" aria-labelledby="primary-heading">
+          <div class="hg-card-header">
+            <h2 id="primary-heading" class="hg-section-heading">Primary Tuning</h2>
+            <p class="hg-section-desc">Everyday settings adjusted between test prints.</p>
+          </div>
+          <div id="primary-fields" class="hg-rows"></div>
+        </section>
+
+        <details id="advanced-details" class="hg-details">
+          <summary class="hg-summary">
+            <div class="hg-summary-left">
+              <svg class="hg-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+              <span class="hg-summary-title">Advanced Settings (<span id="advanced-count">10</span>)</span>
+            </div>
+            <div class="hg-summary-badges">
+              <span id="badge-advanced-errors" class="hg-badge hg-badge-error hg-hidden"></span>
+              <span id="badge-customized-count" class="hg-badge hg-badge-customized hg-hidden"></span>
+            </div>
+          </summary>
+          <div id="advanced-groups"></div>
+        </details>
+      </div>
+    </form>
+  </main>
+
+  <footer class="hg-footer">
+    <div class="hg-container hg-footer-inner">
+      <button id="btn-restore" type="button" class="hg-btn hg-btn-secondary">Restore Defaults</button>
+      <div class="hg-footer-right">
+        <span id="status-caption" class="hg-status-text" role="status" aria-live="polite">All changes saved</span>
+        <button id="btn-save" type="submit" form="hullguard-form" class="hg-btn hg-btn-primary">Save</button>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var SUPPORTED_KINDS = {
+        bool: true,
+        int: true,
+        float: true,
+        enum: true,
+        str_list: true
+      };
+      var SUPPORTED_RULES = {
+        disjoint_casefold: true
+      };
+      var GROUP_ORDER = [
+        "Flow & Resync",
+        "Detection Thresholds",
+        "Diagnostics",
+        "Expert / Caution"
+      ];
+
+      var formEl = document.getElementById("hullguard-form");
+      var primaryFieldsEl = document.getElementById("primary-fields");
+      var advancedDetailsEl = document.getElementById("advanced-details");
+      var advancedGroupsEl = document.getElementById("advanced-groups");
+      var advancedCountEl = document.getElementById("advanced-count");
+      var bannersEl = document.getElementById("banners-region");
+      var scopeBadgeEl = document.getElementById("badge-scope");
+      var customizedBadgeEl = document.getElementById("badge-customized-count");
+      var advancedErrorsBadgeEl = document.getElementById("badge-advanced-errors");
+      var restoreBtn = document.getElementById("btn-restore");
+      var saveBtn = document.getElementById("btn-save");
+      var statusCaptionEl = document.getElementById("status-caption");
+
+      var schema = null;
+      var schemaFatalMessage = null;
+      var fieldByName = Object.create(null);
+      var controlsByField = Object.create(null);
+      var values = Object.create(null);
+      var loadedErrors = Object.create(null);
+      var dirty = false;
+      var saving = false;
+      var statusOverride = null; // { text, tone }
+      var migrationBanner = null; // { text, variant }
+      var undoState = null; // { snapshot, loadedErrorsCopy }
+
+      var bridge = null;
+      var isStandalone = false;
+      var hostContext = { scope: "global", readOnly: false, hasPresetOverride: false };
+
+      function isPlainObject(val) {
+        return typeof val === "object" && val !== null && !Array.isArray(val);
+      }
+
+      function cloneValue(val) {
+        return Array.isArray(val) ? val.slice() : val;
+      }
+
+      function valuesEqual(a, b) {
+        if (Array.isArray(a) && Array.isArray(b)) {
+          if (a.length !== b.length) return false;
+          for (var i = 0; i < a.length; i += 1) {
+            if (a[i] !== b[i]) return false;
+          }
+          return true;
+        }
+        return a === b;
+      }
+
+      function createSvgIcon(type) {
+        var sampleSvg = document.querySelector(".hg-chevron");
+        var ns = sampleSvg ? sampleSvg.namespaceURI : null;
+        if (!ns) {
+          return document.createTextNode("");
+        }
+        var svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2");
+        svg.setAttribute("stroke-linecap", "square");
+        svg.setAttribute("stroke-linejoin", "miter");
+        svg.setAttribute("aria-hidden", "true");
+        svg.classList.add("hg-alert-icon");
+
+        if (type === "warning") {
+          var tri = document.createElementNS(ns, "path");
+          tri.setAttribute("d", "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z");
+          svg.appendChild(tri);
+          var l1 = document.createElementNS(ns, "line");
+          l1.setAttribute("x1", "12");
+          l1.setAttribute("y1", "9");
+          l1.setAttribute("x2", "12");
+          l1.setAttribute("y2", "13");
+          svg.appendChild(l1);
+          var l2 = document.createElementNS(ns, "line");
+          l2.setAttribute("x1", "12");
+          l2.setAttribute("y1", "17");
+          l2.setAttribute("x2", "12.01");
+          l2.setAttribute("y2", "17");
+          svg.appendChild(l2);
+        } else if (type === "lock") {
+          var rect = document.createElementNS(ns, "rect");
+          rect.setAttribute("x", "3");
+          rect.setAttribute("y", "11");
+          rect.setAttribute("width", "18");
+          rect.setAttribute("height", "11");
+          svg.appendChild(rect);
+          var arch = document.createElementNS(ns, "path");
+          arch.setAttribute("d", "M7 11V7a5 5 0 0 1 10 0v4");
+          svg.appendChild(arch);
+        } else {
+          var circle = document.createElementNS(ns, "circle");
+          circle.setAttribute("cx", "12");
+          circle.setAttribute("cy", "12");
+          circle.setAttribute("r", "10");
+          svg.appendChild(circle);
+          var bar = document.createElementNS(ns, "line");
+          bar.setAttribute("x1", "12");
+          bar.setAttribute("y1", "16");
+          bar.setAttribute("x2", "12");
+          bar.setAttribute("y2", "12");
+          svg.appendChild(bar);
+          var dot = document.createElementNS(ns, "line");
+          dot.setAttribute("x1", "12");
+          dot.setAttribute("y1", "8");
+          dot.setAttribute("x2", "12.01");
+          dot.setAttribute("y2", "8");
+          svg.appendChild(dot);
+        }
+        return svg;
+      }
+
+      function parseAndValidateSchema() {
+        var scriptEl = document.getElementById("hullguard-schema");
+        if (!scriptEl) {
+          return "Embedded configuration schema is missing.";
+        }
+        var parsed;
+        try {
+          parsed = JSON.parse(scriptEl.textContent || "");
+        } catch (err) {
+          return "Failed to parse embedded configuration schema.";
+        }
+        if (!isPlainObject(parsed) || parsed.schema_version !== 1 || !Array.isArray(parsed.fields)) {
+          return "Unsupported or malformed configuration schema version.";
+        }
+        for (var i = 0; i < parsed.fields.length; i += 1) {
+          var f = parsed.fields[i];
+          if (!isPlainObject(f) || typeof f.name !== "string" || !SUPPORTED_KINDS[f.kind]) {
+            return "Unsupported field kind in configuration schema.";
+          }
+          fieldByName[f.name] = f;
+        }
+        var rules = Array.isArray(parsed.cross_field_rules) ? parsed.cross_field_rules : [];
+        for (var j = 0; j < rules.length; j += 1) {
+          var r = rules[j];
+          if (!isPlainObject(r) || !SUPPORTED_RULES[r.rule] || !Array.isArray(r.fields)) {
+            return "Unsupported cross-field validation rule in configuration schema.";
+          }
+        }
+        schema = parsed;
+        return null;
+      }
+
+      function parseStringListText(text) {
+        return String(text)
+          .split(/\r?\n/)
+          .map(function (line) {
+            return line.trim();
+          })
+          .filter(Boolean);
+      }
+
+      function formatBound(field, val) {
+        if (field.name === "solid_flow_mult" && typeof val === "number") {
+          return val.toFixed(2);
+        }
+        return String(val);
+      }
+
+      function validateFieldValue(field, rawVal) {
+        if (loadedErrors[field.name]) {
+          return loadedErrors[field.name];
+        }
+        if (field.kind === "bool") {
+          if (typeof rawVal !== "boolean") {
+            return "Must be true or false.";
+          }
+          return null;
+        }
+        if (field.kind === "int") {
+          var intStr = typeof rawVal === "number" ? String(rawVal) : String(rawVal == null ? "" : rawVal).trim();
+          if (!intStr || !/^[+-]?\d+$/.test(intStr)) {
+            return "Must be a whole number between " + field.min_val + " and " + field.max_val + ".";
+          }
+          var intNum = Number(intStr);
+          if (!Number.isSafeInteger(intNum) || intNum < field.min_val || intNum > field.max_val) {
+            return "Must be between " + field.min_val + " and " + field.max_val + ".";
+          }
+          return null;
+        }
+        if (field.kind === "float") {
+          var fltStr = typeof rawVal === "number" ? String(rawVal) : String(rawVal == null ? "" : rawVal).trim();
+          var minLabel = formatBound(field, field.min_val);
+          var maxLabel = formatBound(field, field.max_val);
+          if (!fltStr) {
+            return "Must be a number between " + minLabel + " and " + maxLabel + ".";
+          }
+          var fltNum = Number(fltStr);
+          if (!Number.isFinite(fltNum) || fltNum < field.min_val || fltNum > field.max_val) {
+            return "Must be between " + minLabel + " and " + maxLabel + ".";
+          }
+          return null;
+        }
+        if (field.kind === "enum") {
+          var choices = Array.isArray(field.choices) ? field.choices : [];
+          for (var i = 0; i < choices.length; i += 1) {
+            if (choices[i].value === rawVal) {
+              return null;
+            }
+          }
+          return "Select a valid option.";
+        }
+        if (field.kind === "str_list") {
+          var items = Array.isArray(rawVal) ? rawVal : parseStringListText(rawVal);
+          if (!field.allow_empty && items.length === 0) {
+            return "Must contain at least one entry.";
+          }
+          return null;
+        }
+        return "Unsupported field kind.";
+      }
+
+      function computeCrossFieldErrors() {
+        var errs = Object.create(null);
+        if (!schema || !Array.isArray(schema.cross_field_rules)) {
+          return errs;
+        }
+        for (var i = 0; i < schema.cross_field_rules.length; i += 1) {
+          var rule = schema.cross_field_rules[i];
+          if (rule.rule !== "disjoint_casefold" || rule.fields.length !== 2) continue;
+          var nameA = rule.fields[0];
+          var nameB = rule.fields[1];
+          if (loadedErrors[nameA] || loadedErrors[nameB]) continue;
+          var listA = Array.isArray(values[nameA]) ? values[nameA] : parseStringListText(values[nameA]);
+          var listB = Array.isArray(values[nameB]) ? values[nameB] : parseStringListText(values[nameB]);
+          var seenA = Object.create(null);
+          for (var a = 0; a < listA.length; a += 1) {
+            var trimmedA = String(listA[a]).trim();
+            if (trimmedA) {
+              seenA[trimmedA.toLowerCase()] = trimmedA;
+            }
+          }
+          var overlaps = [];
+          var seenOverlap = Object.create(null);
+          for (var b = 0; b < listB.length; b += 1) {
+            var trimmedB = String(listB[b]).trim();
+            var lowB = trimmedB.toLowerCase();
+            if (trimmedB && Object.prototype.hasOwnProperty.call(seenA, lowB) && !seenOverlap[lowB]) {
+              seenOverlap[lowB] = true;
+              overlaps.push(trimmedB);
+            }
+          }
+          if (overlaps.length > 0) {
+            var msg =
+              "Target and excluded lists must not overlap (" +
+              overlaps.sort().join(", ") +
+              ").";
+            errs[nameA] = msg;
+            errs[nameB] = msg;
+          }
+        }
+        return errs;
+      }
+
+      function coerceForCompare(field, rawVal) {
+        if (loadedErrors[field.name]) return "__invalid__";
+        if (field.kind === "bool") return rawVal;
+        if (field.kind === "int") {
+          var sInt = String(rawVal).trim();
+          return /^[+-]?\d+$/.test(sInt) ? Number(sInt) : rawVal;
+        }
+        if (field.kind === "float") {
+          var sFlt = String(rawVal).trim();
+          var nFlt = sFlt ? Number(sFlt) : NaN;
+          return Number.isFinite(nFlt) ? nFlt : rawVal;
+        }
+        if (field.kind === "str_list") {
+          return Array.isArray(rawVal) ? rawVal : parseStringListText(rawVal);
+        }
+        return rawVal;
+      }
+
+      function buildPayload() {
+        var payload = {};
+        for (var i = 0; i < schema.fields.length; i += 1) {
+          var f = schema.fields[i];
+          var raw = values[f.name];
+          if (f.kind === "bool") {
+            payload[f.name] = Boolean(raw);
+          } else if (f.kind === "int" || f.kind === "float") {
+            payload[f.name] = Number(String(raw).trim());
+          } else if (f.kind === "enum") {
+            payload[f.name] = String(raw);
+          } else if (f.kind === "str_list") {
+            payload[f.name] = Array.isArray(raw) ? raw.slice() : parseStringListText(raw);
+          }
+        }
+        return payload;
+      }
+
+      function createFieldRow(field, compact) {
+        var row = document.createElement("div");
+        row.className = compact ? "hg-subrow" : "hg-row";
+
+        var fieldId = "field-" + field.name;
+        var descId = "desc-" + field.name;
+        var errId = "err-" + field.name;
+
+        var infoEl = document.createElement("div");
+        infoEl.className = "hg-field-info";
+
+        var labelRow = document.createElement("div");
+        labelRow.className = "hg-label-row";
+        var labelEl = document.createElement("label");
+        labelEl.htmlFor = fieldId;
+        labelEl.className = "hg-label";
+        labelEl.textContent = field.label;
+        var codeEl = document.createElement("code");
+        codeEl.className = "hg-code";
+        codeEl.textContent = field.name;
+        labelRow.appendChild(labelEl);
+        labelRow.appendChild(codeEl);
+
+        var descEl = document.createElement("p");
+        descEl.id = descId;
+        descEl.className = "hg-desc";
+        descEl.textContent = field.description;
+
+        infoEl.appendChild(labelRow);
+        infoEl.appendChild(descEl);
+
+        var errEl = document.createElement("p");
+        errEl.id = errId;
+        errEl.className = "hg-error-text hg-hidden";
+        errEl.setAttribute("role", "alert");
+
+        var ctrlRef = {
+          field: field,
+          input: null,
+          slider: null,
+          flowBadge: null,
+          errEl: errEl,
+          descId: descId,
+          errId: errId
+        };
+
+        if (field.name === "solid_flow_mult") {
+          row.appendChild(infoEl);
+
+          var sliderRow = document.createElement("div");
+          sliderRow.className = "hg-slider-row";
+
+          var slider = document.createElement("input");
+          slider.id = "slider-" + field.name;
+          slider.type = "range";
+          slider.min = String(field.min_val);
+          slider.max = String(field.max_val);
+          slider.step = String(field.step || 0.01);
+          slider.className = "hg-slider";
+          slider.setAttribute("aria-label", field.label + " slider");
+          slider.setAttribute("aria-describedby", descId);
+
+          var rightGroup = document.createElement("div");
+          rightGroup.className = "hg-flow-right";
+
+          var numInput = document.createElement("input");
+          numInput.id = fieldId;
+          numInput.name = field.name;
+          numInput.type = "text";
+          numInput.setAttribute("inputmode", "decimal");
+          numInput.setAttribute("autocorrect", "off");
+          numInput.setAttribute("autocapitalize", "none");
+          numInput.setAttribute("spellcheck", "false");
+          numInput.setAttribute("aria-describedby", descId);
+          numInput.className = "hg-input";
+
+          var reliefBadge = document.createElement("span");
+          reliefBadge.className = "hg-badge hg-flow-badge";
+          reliefBadge.textContent = "-10% flow";
+
+          rightGroup.appendChild(numInput);
+          rightGroup.appendChild(reliefBadge);
+          sliderRow.appendChild(slider);
+          sliderRow.appendChild(rightGroup);
+          row.appendChild(sliderRow);
+          row.appendChild(errEl);
+
+          ctrlRef.input = numInput;
+          ctrlRef.slider = slider;
+          ctrlRef.flowBadge = reliefBadge;
+
+          slider.addEventListener("input", function () {
+            if (hostContext.readOnly) return;
+            delete loadedErrors[field.name];
+            var formatted = Number(slider.value).toFixed(2);
+            numInput.value = formatted;
+            values[field.name] = formatted;
+            onUserEdit();
+          });
+
+          numInput.addEventListener("input", function () {
+            if (hostContext.readOnly) return;
+            delete loadedErrors[field.name];
+            values[field.name] = numInput.value;
+            onUserEdit();
+          });
+        } else if (field.kind === "bool") {
+          var splitBool = document.createElement("div");
+          splitBool.className = "hg-row-split";
+          splitBool.appendChild(infoEl);
+
+          var slotBool = document.createElement("div");
+          slotBool.className = "hg-control-slot";
+
+          var switchBtn = document.createElement("button");
+          switchBtn.id = fieldId;
+          switchBtn.type = "button";
+          switchBtn.setAttribute("role", "switch");
+          switchBtn.setAttribute("aria-checked", "false");
+          switchBtn.setAttribute("aria-describedby", descId);
+          switchBtn.className = "hg-switch";
+
+          var srSpan = document.createElement("span");
+          srSpan.className = "visually-hidden";
+          srSpan.textContent = "Toggle " + field.label;
+
+          var thumb = document.createElement("span");
+          thumb.className = "hg-switch-thumb";
+
+          switchBtn.appendChild(srSpan);
+          switchBtn.appendChild(thumb);
+          slotBool.appendChild(switchBtn);
+          splitBool.appendChild(slotBool);
+          row.appendChild(splitBool);
+          row.appendChild(errEl);
+
+          ctrlRef.input = switchBtn;
+          switchBtn.addEventListener("click", function () {
+            if (hostContext.readOnly) return;
+            var wasLoadedError = Boolean(loadedErrors[field.name]);
+            delete loadedErrors[field.name];
+            var current = wasLoadedError ? false : Boolean(values[field.name]);
+            var next = !current;
+            values[field.name] = next;
+            onUserEdit();
+          });
+        } else if (field.kind === "int" || field.kind === "float") {
+          var splitNum = document.createElement("div");
+          splitNum.className = "hg-row-split";
+          splitNum.appendChild(infoEl);
+
+          var slotNum = document.createElement("div");
+          slotNum.className = "hg-control-slot";
+
+          var txtInput = document.createElement("input");
+          txtInput.id = fieldId;
+          txtInput.name = field.name;
+          txtInput.type = "text";
+          txtInput.setAttribute("inputmode", field.kind === "int" ? "numeric" : "decimal");
+          txtInput.setAttribute("autocorrect", "off");
+          txtInput.setAttribute("autocapitalize", "none");
+          txtInput.setAttribute("spellcheck", "false");
+          txtInput.setAttribute("aria-describedby", descId);
+          txtInput.className = "hg-input";
+
+          slotNum.appendChild(txtInput);
+          splitNum.appendChild(slotNum);
+          row.appendChild(splitNum);
+          row.appendChild(errEl);
+
+          ctrlRef.input = txtInput;
+          txtInput.addEventListener("input", function () {
+            if (hostContext.readOnly) return;
+            delete loadedErrors[field.name];
+            values[field.name] = txtInput.value;
+            onUserEdit();
+          });
+        } else if (field.kind === "enum") {
+          var splitEnum = document.createElement("div");
+          splitEnum.className = "hg-row-split";
+          splitEnum.appendChild(infoEl);
+
+          var slotEnum = document.createElement("div");
+          slotEnum.className = "hg-control-slot";
+
+          var sel = document.createElement("select");
+          sel.id = fieldId;
+          sel.name = field.name;
+          sel.setAttribute("aria-describedby", descId);
+          sel.className = "hg-select";
+
+          var invalidOpt = document.createElement("option");
+          invalidOpt.value = "__invalid__";
+          invalidOpt.textContent = "Invalid value (choose an option)";
+          invalidOpt.disabled = true;
+          invalidOpt.hidden = true;
+          sel.appendChild(invalidOpt);
+
+          var choices = Array.isArray(field.choices) ? field.choices : [];
+          for (var c = 0; c < choices.length; c += 1) {
+            var opt = document.createElement("option");
+            opt.value = choices[c].value;
+            opt.textContent = choices[c].label;
+            sel.appendChild(opt);
+          }
+
+          slotEnum.appendChild(sel);
+          splitEnum.appendChild(slotEnum);
+          row.appendChild(splitEnum);
+          row.appendChild(errEl);
+
+          ctrlRef.input = sel;
+          sel.addEventListener("change", function () {
+            if (hostContext.readOnly) return;
+            delete loadedErrors[field.name];
+            values[field.name] = sel.value;
+            onUserEdit();
+          });
+        } else if (field.kind === "str_list") {
+          row.className = "";
+          row.style.display = "flex";
+          row.style.flexDirection = "column";
+          row.style.gap = "6px";
+
+          var area = document.createElement("textarea");
+          area.id = fieldId;
+          area.name = field.name;
+          area.rows = 3;
+          area.setAttribute("autocorrect", "off");
+          area.setAttribute("autocapitalize", "none");
+          area.setAttribute("spellcheck", "false");
+          area.setAttribute("aria-describedby", descId);
+          area.className = "hg-textarea";
+
+          row.appendChild(infoEl);
+          row.appendChild(area);
+          row.appendChild(errEl);
+
+          ctrlRef.input = area;
+          area.addEventListener("input", function () {
+            if (hostContext.readOnly) return;
+            delete loadedErrors[field.name];
+            values[field.name] = area.value;
+            onUserEdit();
+          });
+        }
+
+        controlsByField[field.name] = ctrlRef;
+        return row;
+      }
+
+      function renderFormFromSchema() {
+        primaryFieldsEl.textContent = "";
+        advancedGroupsEl.textContent = "";
+
+        var advTotal = 0;
+        var grouped = Object.create(null);
+        for (var g = 0; g < GROUP_ORDER.length; g += 1) {
+          grouped[GROUP_ORDER[g]] = [];
+        }
+
+        for (var i = 0; i < schema.fields.length; i += 1) {
+          var f = schema.fields[i];
+          if (f.tier === "primary") {
+            primaryFieldsEl.appendChild(createFieldRow(f, false));
+          } else {
+            advTotal += 1;
+            if (!grouped[f.group]) {
+              grouped[f.group] = [];
+            }
+            grouped[f.group].push(f);
+          }
+        }
+        advancedCountEl.textContent = String(advTotal);
+
+        for (var gi = 0; gi < GROUP_ORDER.length; gi += 1) {
+          var groupName = GROUP_ORDER[gi];
+          var groupFields = grouped[groupName];
+          if (!groupFields || groupFields.length === 0) continue;
+
+          var groupDiv = document.createElement("div");
+          groupDiv.className = "hg-group";
+
+          if (groupName === "Expert / Caution") {
+            var expertBox = document.createElement("div");
+            expertBox.className = "hg-expert-box";
+
+            var cautionBadge = document.createElement("span");
+            cautionBadge.className = "hg-badge hg-badge-caution";
+            cautionBadge.style.width = "fit-content";
+            cautionBadge.textContent = "EXPERT / CAUTION";
+
+            var cautionText = document.createElement("p");
+            cautionText.className = "hg-caution-note";
+            cautionText.textContent = groupFields[0].caution || "";
+
+            expertBox.appendChild(cautionBadge);
+            expertBox.appendChild(cautionText);
+
+            var expertList = document.createElement("div");
+            expertList.style.display = "flex";
+            expertList.style.flexDirection = "column";
+            expertList.style.gap = "12px";
+            for (var ef = 0; ef < groupFields.length; ef += 1) {
+              expertList.appendChild(createFieldRow(groupFields[ef], false));
+            }
+            expertBox.appendChild(expertList);
+            groupDiv.appendChild(expertBox);
+          } else {
+            var h3 = document.createElement("h3");
+            h3.className = "hg-group-title";
+            h3.textContent = groupName;
+            groupDiv.appendChild(h3);
+
+            var groupRows = document.createElement("div");
+            groupRows.className = "hg-group-rows";
+            for (var fi = 0; fi < groupFields.length; fi += 1) {
+              groupRows.appendChild(createFieldRow(groupFields[fi], true));
+            }
+            groupDiv.appendChild(groupRows);
+          }
+
+          advancedGroupsEl.appendChild(groupDiv);
+        }
+      }
+
+      function syncInputsFromValues() {
+        for (var i = 0; i < schema.fields.length; i += 1) {
+          var f = schema.fields[i];
+          var ctrl = controlsByField[f.name];
+          var val = values[f.name];
+
+          if (f.kind === "bool") {
+            var checked = !loadedErrors[f.name] && Boolean(val);
+            ctrl.input.setAttribute("aria-checked", checked ? "true" : "false");
+          } else if (f.name === "solid_flow_mult") {
+            if (typeof val === "number" && Number.isFinite(val)) {
+              var sNum = String(val);
+              var dotIdx = sNum.indexOf(".");
+              ctrl.input.value = dotIdx === -1 || sNum.length - dotIdx - 1 < 2 ? val.toFixed(2) : sNum;
+            } else {
+              ctrl.input.value = val == null ? "" : String(val);
+            }
+            var n = Number(val);
+            if (!loadedErrors[f.name] && Number.isFinite(n)) {
+              var clamped = Math.min(f.max_val, Math.max(f.min_val, n));
+              ctrl.slider.value = String(clamped);
+            }
+          } else if (f.kind === "int" || f.kind === "float") {
+            ctrl.input.value = val == null ? "" : String(val);
+          } else if (f.kind === "enum") {
+            if (loadedErrors[f.name]) {
+              ctrl.input.value = "__invalid__";
+            } else {
+              ctrl.input.value = String(val);
+            }
+          } else if (f.kind === "str_list") {
+            if (Array.isArray(val)) {
+              ctrl.input.value = val.join("\n");
+            } else {
+              ctrl.input.value = val == null ? "" : String(val);
+            }
+          }
+        }
+      }
+
+      function renderBanners(flowNeutralNotice) {
+        bannersEl.textContent = "";
+
+        if (schemaFatalMessage) {
+          var fatalBanner = document.createElement("div");
+          fatalBanner.className = "hg-alert hg-alert-error";
+          fatalBanner.setAttribute("role", "alert");
+          var fatalContent = document.createElement("div");
+          fatalContent.className = "hg-alert-content";
+          fatalContent.appendChild(createSvgIcon("warning"));
+          var fatalP = document.createElement("span");
+          fatalP.textContent = schemaFatalMessage;
+          fatalContent.appendChild(fatalP);
+          fatalBanner.appendChild(fatalContent);
+          bannersEl.appendChild(fatalBanner);
+          return;
+        }
+
+        if (hostContext.readOnly) {
+          var roBanner = document.createElement("div");
+          roBanner.className = "hg-alert hg-alert-info";
+          var roContent = document.createElement("div");
+          roContent.className = "hg-alert-content";
+          roContent.appendChild(createSvgIcon("lock"));
+          var roText = document.createElement("span");
+          roText.textContent =
+            "Read-only system preset — settings are view-only. Save a custom user preset in OrcaSlicer to edit HullGuard overrides.";
+          roContent.appendChild(roText);
+          roBanner.appendChild(roContent);
+          bannersEl.appendChild(roBanner);
+        } else if (hostContext.scope === "preset") {
+          var presetBanner = document.createElement("div");
+          presetBanner.className = "hg-alert hg-alert-info";
+          var pContent = document.createElement("div");
+          pContent.className = "hg-alert-content";
+          pContent.appendChild(createSvgIcon("info"));
+          var pText = document.createElement("span");
+          pText.textContent =
+            "Editing preset-specific overrides — changes apply only to this preset. Click Reset Preset Override to inherit global plugin settings.";
+          pContent.appendChild(pText);
+          presetBanner.appendChild(pContent);
+          bannersEl.appendChild(presetBanner);
+        }
+
+        if (migrationBanner) {
+          var migBanner = document.createElement("div");
+          migBanner.className =
+            migrationBanner.variant === "error"
+              ? "hg-alert hg-alert-error"
+              : "hg-alert hg-alert-caution";
+          var mContent = document.createElement("div");
+          mContent.className = "hg-alert-content";
+          mContent.appendChild(createSvgIcon("warning"));
+          var mText = document.createElement("span");
+          mText.textContent = migrationBanner.text;
+          mContent.appendChild(mText);
+          migBanner.appendChild(mContent);
+          bannersEl.appendChild(migBanner);
+        }
+
+        if (undoState && !hostContext.readOnly) {
+          var undoBanner = document.createElement("div");
+          undoBanner.className = "hg-alert hg-alert-info";
+          var uContent = document.createElement("div");
+          uContent.className = "hg-alert-content";
+          uContent.appendChild(createSvgIcon("info"));
+          var uText = document.createElement("span");
+          uText.textContent = "Defaults loaded — click Save to apply.";
+          uContent.appendChild(uText);
+          undoBanner.appendChild(uContent);
+
+          var undoBtn = document.createElement("button");
+          undoBtn.id = "btn-undo-restore";
+          undoBtn.type = "button";
+          undoBtn.className = "hg-btn hg-btn-ghost";
+          undoBtn.textContent = "Undo";
+          undoBtn.addEventListener("click", function () {
+            if (!undoState) return;
+            var snap = undoState.snapshot;
+            var snapErrs = undoState.loadedErrorsCopy;
+            undoState = null;
+            for (var key in snap) {
+              if (Object.prototype.hasOwnProperty.call(snap, key)) {
+                values[key] = cloneValue(snap[key]);
+              }
+            }
+            loadedErrors = Object.assign(Object.create(null), snapErrs);
+            dirty = true;
+            syncInputsFromValues();
+            refreshUI();
+          });
+          undoBanner.appendChild(undoBtn);
+          bannersEl.appendChild(undoBanner);
+        }
+
+        if (flowNeutralNotice) {
+          var disBanner = document.createElement("div");
+          disBanner.className = "hg-alert hg-alert-info";
+          var dContent = document.createElement("div");
+          dContent.className = "hg-alert-content";
+          dContent.appendChild(createSvgIcon("info"));
+          var dText = document.createElement("span");
+          dText.textContent = flowNeutralNotice;
+          dContent.appendChild(dText);
+          disBanner.appendChild(dContent);
+          bannersEl.appendChild(disBanner);
+        }
+      }
+
+      function updateScopeControls() {
+        scopeBadgeEl.className = "hg-badge";
+        if (hostContext.readOnly) {
+          scopeBadgeEl.textContent = "Read-Only Preset";
+          restoreBtn.textContent =
+            hostContext.scope === "preset" ? "Reset Preset Override" : "Restore Defaults";
+        } else if (hostContext.scope === "preset") {
+          scopeBadgeEl.textContent = "Preset Override";
+          restoreBtn.textContent = "Reset Preset Override";
+        } else if (isStandalone) {
+          scopeBadgeEl.className = "hg-badge hg-badge-preview";
+          scopeBadgeEl.textContent = "Standalone Preview Mode";
+          restoreBtn.textContent = "Restore Defaults";
+        } else {
+          scopeBadgeEl.textContent = "Plugins Dialog";
+          restoreBtn.textContent = "Restore Defaults";
+        }
+      }
+
+      function refreshUI(autoExpandOnAdvError) {
+        if (schemaFatalMessage) {
+          renderBanners(null);
+          saveBtn.disabled = true;
+          restoreBtn.disabled = true;
+          statusCaptionEl.textContent = "Configuration unavailable";
+          statusCaptionEl.setAttribute("data-tone", "error");
+          return;
+        }
+
+        updateScopeControls();
+
+        var crossErrs = computeCrossFieldErrors();
+        var totalErrors = 0;
+        var advErrors = 0;
+        var advCustomized = 0;
+
+        for (var i = 0; i < schema.fields.length; i += 1) {
+          var f = schema.fields[i];
+          var ctrl = controlsByField[f.name];
+          var errMsg = validateFieldValue(f, values[f.name]) || crossErrs[f.name] || null;
+
+          if (errMsg) {
+            totalErrors += 1;
+            if (f.tier === "advanced") advErrors += 1;
+            ctrl.input.setAttribute("aria-invalid", "true");
+            ctrl.input.setAttribute("aria-describedby", ctrl.descId + " " + ctrl.errId);
+            ctrl.input.classList.add("hg-is-invalid");
+            ctrl.errEl.textContent = errMsg;
+            ctrl.errEl.classList.remove("hg-hidden");
+          } else {
+            ctrl.input.removeAttribute("aria-invalid");
+            ctrl.input.setAttribute("aria-describedby", ctrl.descId);
+            ctrl.input.classList.remove("hg-is-invalid");
+            ctrl.errEl.textContent = "";
+            ctrl.errEl.classList.add("hg-hidden");
+          }
+
+          if (f.tier === "advanced") {
+            var cmpVal = coerceForCompare(f, values[f.name]);
+            if (cmpVal === "__invalid__" || !valuesEqual(cmpVal, f.default)) {
+              advCustomized += 1;
+            }
+          }
+
+          var disableControl = Boolean(hostContext.readOnly || saving);
+          ctrl.input.disabled = disableControl;
+          if (ctrl.slider) {
+            ctrl.slider.disabled = disableControl;
+          }
+        }
+
+        // Update flow relief badge for solid_flow_mult
+        var flowCtrl = controlsByField.solid_flow_mult;
+        if (flowCtrl && flowCtrl.flowBadge) {
+          var flowVal = Number(String(values.solid_flow_mult).trim());
+          if (!loadedErrors.solid_flow_mult && Number.isFinite(flowVal)) {
+            var pct = Math.round((flowVal - 1.0) * 100);
+            flowCtrl.flowBadge.textContent = (pct === 0 ? "0" : String(pct)) + "% flow";
+          } else {
+            flowCtrl.flowBadge.textContent = "invalid";
+          }
+        }
+
+        if (advErrors > 0) {
+          advancedErrorsBadgeEl.textContent =
+            advErrors === 1 ? "1 error" : advErrors + " errors";
+          advancedErrorsBadgeEl.classList.remove("hg-hidden");
+          if (autoExpandOnAdvError) {
+            advancedDetailsEl.open = true;
+          }
+        } else {
+          advancedErrorsBadgeEl.classList.add("hg-hidden");
+        }
+
+        if (advCustomized > 0) {
+          customizedBadgeEl.textContent = advCustomized + " customized";
+          customizedBadgeEl.classList.remove("hg-hidden");
+        } else {
+          customizedBadgeEl.classList.add("hg-hidden");
+        }
+
+        var inactiveNotice = null;
+        if (!loadedErrors.enabled && values.enabled === false) {
+          inactiveNotice =
+            "HullGuard is currently disabled (enabled = false) — slicing will pass G-code through unchanged.";
+        } else if (!loadedErrors.solid_flow_mult) {
+          var mult = Number(String(values.solid_flow_mult).trim());
+          if (Number.isFinite(mult) && mult === 1.0) {
+            inactiveNotice =
+              "Flow multiplier is 1.00 — slicing will pass G-code through with zero flow attenuation.";
+          }
+        }
+
+        renderBanners(inactiveNotice);
+
+        saveBtn.disabled = Boolean(hostContext.readOnly || saving || totalErrors > 0);
+        if (hostContext.readOnly) {
+          restoreBtn.disabled = true;
+        } else if (hostContext.scope === "preset") {
+          restoreBtn.disabled = Boolean(saving || !hostContext.hasPresetOverride);
+        } else {
+          restoreBtn.disabled = Boolean(saving);
+        }
+
+        if (statusOverride) {
+          statusCaptionEl.textContent = statusOverride.text;
+          statusCaptionEl.setAttribute("data-tone", statusOverride.tone || "muted");
+        } else if (hostContext.readOnly) {
+          statusCaptionEl.textContent = "Read-only preset";
+          statusCaptionEl.setAttribute("data-tone", "muted");
+        } else if (saving) {
+          statusCaptionEl.textContent = "Saving...";
+          statusCaptionEl.setAttribute("data-tone", "muted");
+        } else if (totalErrors > 0) {
+          statusCaptionEl.textContent =
+            "Fix " + totalErrors + (totalErrors === 1 ? " validation error" : " validation errors") + " to save";
+          statusCaptionEl.setAttribute("data-tone", "error");
+        } else if (dirty) {
+          statusCaptionEl.textContent = "Unsaved changes";
+          statusCaptionEl.setAttribute("data-tone", "muted");
+        } else {
+          statusCaptionEl.textContent = "All changes saved";
+          statusCaptionEl.setAttribute("data-tone", "muted");
+        }
+      }
+
+      function onUserEdit() {
+        dirty = true;
+        statusOverride = null;
+        if (undoState) {
+          undoState = null;
+        }
+        refreshUI(false);
+      }
+
+      function isExpectedLoadedType(field, val) {
+        if (field.kind === "bool") return typeof val === "boolean";
+        if (field.kind === "int") return typeof val === "number" && Number.isSafeInteger(val);
+        if (field.kind === "float") return typeof val === "number" && Number.isFinite(val);
+        if (field.kind === "enum") return typeof val === "string";
+        if (field.kind === "str_list") {
+          return (
+            Array.isArray(val) &&
+            val.every(function (item) {
+              return typeof item === "string" && item.trim().length > 0 && item === item.trim();
+            })
+          );
+        }
+        return false;
+      }
+
+      function loadConfigPayload(rawPayload) {
+        var sourceObj = null;
+        migrationBanner = null;
+        undoState = null;
+        loadedErrors = Object.create(null);
+        dirty = false;
+
+        if (rawPayload == null || rawPayload === "") {
+          sourceObj = {};
+        } else if (typeof rawPayload === "string") {
+          var trimmedPayload = rawPayload.trim();
+          if (!trimmedPayload) {
+            sourceObj = {};
+          } else {
+            try {
+              var decodedStr = JSON.parse(trimmedPayload);
+              if (isPlainObject(decodedStr)) {
+                sourceObj = decodedStr;
+              } else {
+                sourceObj = {};
+                dirty = true;
+                migrationBanner = {
+                  variant: "caution",
+                  text: "Recovered from non-object saved configuration — loaded defaults. Click Save to overwrite."
+                };
+              }
+            } catch (err) {
+              sourceObj = {};
+              dirty = true;
+              migrationBanner = {
+                variant: "caution",
+                text: "Recovered from malformed saved JSON configuration — loaded defaults. Click Save to overwrite."
+              };
+            }
+          }
+        } else if (isPlainObject(rawPayload)) {
+          sourceObj = rawPayload;
+        } else {
+          sourceObj = {};
+          dirty = true;
+          migrationBanner = {
+            variant: "caution",
+            text: "Recovered from non-object saved configuration — loaded defaults. Click Save to overwrite."
+          };
+        }
+
+        // Shallow copy and apply semantic migration parity
+        var working = Object.assign({}, sourceObj);
+        var foldedDisabled = working.enable_flow_attenuation === false;
+        if (foldedDisabled) {
+          working.enabled = false;
+        }
+
+        var strippedKeys = [];
+        var allKeys = Object.keys(working);
+        for (var k = 0; k < allKeys.length; k += 1) {
+          var key = allKeys[k];
+          if (!fieldByName[key]) {
+            strippedKeys.push(key);
+            delete working[key];
+          }
+        }
+        strippedKeys.sort();
+
+        if (strippedKeys.length > 0) {
+          dirty = true;
+          var notice =
+            "Migrated legacy or unrecognized config key(s): removed " +
+            strippedKeys.join(", ") +
+            ".";
+          if (foldedDisabled) {
+            notice += " Folded enable_flow_attenuation: false -> enabled: false.";
+          }
+          notice += " Click Save to persist cleaned settings.";
+          migrationBanner = { variant: "caution", text: notice };
+        }
+
+        for (var i = 0; i < schema.fields.length; i += 1) {
+          var f = schema.fields[i];
+          if (!Object.prototype.hasOwnProperty.call(working, f.name)) {
+            values[f.name] = cloneValue(f.default);
+            continue;
+          }
+          var loadedVal = working[f.name];
+          if (!isExpectedLoadedType(f, loadedVal)) {
+            loadedErrors[f.name] =
+              "Loaded value has unexpected type (expected " +
+              f.kind +
+              ", got " +
+              (Array.isArray(loadedVal) ? "array" : typeof loadedVal) +
+              "). Edit or restore defaults to fix.";
+            values[f.name] =
+              f.kind === "str_list"
+                ? Array.isArray(loadedVal)
+                  ? loadedVal.map(String).join("\n")
+                  : String(loadedVal)
+                : loadedVal;
+          } else {
+            values[f.name] = cloneValue(loadedVal);
+          }
+        }
+
+        syncInputsFromValues();
+        refreshUI(true);
+      }
+
+      function createStandaloneBridge() {
+        var store = {};
+        if (isPlainObject(window.__HULLGUARD_PREVIEW_CONFIG__)) {
+          store = Object.assign({}, window.__HULLGUARD_PREVIEW_CONFIG__);
+        }
+        var ctx = isPlainObject(window.__HULLGUARD_PREVIEW_CONTEXT__)
+          ? Object.assign({ scope: "global", readOnly: false, hasPresetOverride: false }, window.__HULLGUARD_PREVIEW_CONTEXT__)
+          : { scope: "global", readOnly: false, hasPresetOverride: false };
+        var cfgListeners = [];
+        var themeListeners = [];
+
+        return {
+          getConfig: function () {
+            return Object.assign({}, store);
+          },
+          saveConfig: function (nextObj) {
+            store = Object.assign({}, nextObj);
+            if (ctx.scope === "preset") {
+              ctx.hasPresetOverride = true;
+            }
+            for (var i = 0; i < cfgListeners.length; i += 1) {
+              cfgListeners[i](Object.assign({}, store));
+            }
+          },
+          restoreDefaults: function () {
+            store = {};
+            if (ctx.scope === "preset") {
+              ctx.hasPresetOverride = false;
+            }
+            for (var i = 0; i < cfgListeners.length; i += 1) {
+              cfgListeners[i](Object.assign({}, store));
+            }
+          },
+          getContext: function () {
+            return Object.assign({}, ctx);
+          },
+          onConfig: function (cb) {
+            cfgListeners.push(cb);
+            cb(Object.assign({}, store));
+          },
+          onTheme: function (cb) {
+            themeListeners.push(cb);
+          }
+        };
+      }
+
+      function readHostContext() {
+        if (bridge && typeof bridge.getContext === "function") {
+          try {
+            var c = bridge.getContext();
+            if (isPlainObject(c)) {
+              hostContext = {
+                scope: typeof c.scope === "string" ? c.scope : "global",
+                readOnly: Boolean(c.readOnly),
+                hasPresetOverride: Boolean(c.hasPresetOverride)
+              };
+              return;
+            }
+          } catch (err) {
+            // Fall back to safe defaults
+          }
+        }
+        hostContext = { scope: "global", readOnly: false, hasPresetOverride: false };
+      }
+
+      function attachEvents() {
+        formEl.addEventListener("keydown", function (e) {
+          if (e.isComposing) return;
+          if (e.key === "Enter" && e.target && e.target.tagName !== "TEXTAREA") {
+            if (saveBtn.disabled) {
+              e.preventDefault();
+            }
+          }
+        });
+
+        formEl.addEventListener("submit", function (e) {
+          e.preventDefault();
+          if (schemaFatalMessage || hostContext.readOnly || saving || saveBtn.disabled) {
+            return;
+          }
+          var payload = buildPayload();
+          saving = true;
+          statusOverride = null;
+          refreshUI(false);
+
+          var syncSaved = function () {
+            saving = false;
+            dirty = false;
+            undoState = null;
+            migrationBanner = null;
+            readHostContext();
+            statusOverride = { text: "Saved", tone: "success" };
+            refreshUI(false);
+          };
+
+          var handleSaveError = function (err) {
+            saving = false;
+            var msg = err && err.message ? err.message : String(err || "Unknown host error");
+            statusOverride = { text: "Save failed: " + msg, tone: "error" };
+            migrationBanner = { variant: "error", text: "Failed to save configuration: " + msg };
+            refreshUI(false);
+          };
+
+          try {
+            var res = bridge.saveConfig(payload);
+            if (res && typeof res.then === "function") {
+              res.then(syncSaved, handleSaveError);
+            } else if (saving) {
+              syncSaved();
+            }
+          } catch (err) {
+            handleSaveError(err);
+          }
+        });
+
+        restoreBtn.addEventListener("click", function () {
+          if (schemaFatalMessage || hostContext.readOnly || saving) return;
+
+          if (hostContext.scope === "preset") {
+            if (!hostContext.hasPresetOverride) return;
+            saving = true;
+            statusOverride = null;
+            refreshUI(false);
+            var finishReset = function () {
+              saving = false;
+              dirty = false;
+              undoState = null;
+              migrationBanner = null;
+              readHostContext();
+              statusOverride = { text: "Preset override reset", tone: "success" };
+              refreshUI(false);
+            };
+            var handleResetErr = function (err) {
+              saving = false;
+              var msg = err && err.message ? err.message : String(err || "Unknown host error");
+              statusOverride = { text: "Reset failed: " + msg, tone: "error" };
+              migrationBanner = { variant: "error", text: "Failed to reset preset override: " + msg };
+              refreshUI(false);
+            };
+            try {
+              var res = bridge.restoreDefaults();
+              if (res && typeof res.then === "function") {
+                res.then(finishReset, handleResetErr);
+              } else if (saving) {
+                finishReset();
+              }
+            } catch (err) {
+              handleResetErr(err);
+            }
+            return;
+          }
+
+          // Global Plugins dialog / Standalone: in-memory restore + Undo
+          var snap = Object.create(null);
+          for (var key in values) {
+            if (Object.prototype.hasOwnProperty.call(values, key)) {
+              snap[key] = cloneValue(values[key]);
+            }
+          }
+          undoState = {
+            snapshot: snap,
+            loadedErrorsCopy: Object.assign(Object.create(null), loadedErrors)
+          };
+          loadedErrors = Object.create(null);
+          for (var i = 0; i < schema.fields.length; i += 1) {
+            var f = schema.fields[i];
+            values[f.name] = cloneValue(f.default);
+          }
+          dirty = true;
+          statusOverride = null;
+          syncInputsFromValues();
+          refreshUI(false);
+        });
+      }
+
+      function init() {
+        schemaFatalMessage = parseAndValidateSchema();
+        if (schemaFatalMessage) {
+          refreshUI(false);
+          return;
+        }
+
+        renderFormFromSchema();
+        attachEvents();
+
+        if (typeof window.orca === "undefined" || window.orca === null) {
+          isStandalone = true;
+          bridge = createStandaloneBridge();
+        } else {
+          isStandalone = false;
+          bridge = window.orca;
+        }
+
+        readHostContext();
+
+        if (typeof bridge.onTheme === "function") {
+          bridge.onTheme(function (theme) {
+            if (theme === "dark" || theme === "light") {
+              document.documentElement.setAttribute("data-orca-theme", theme);
+            }
+          });
+        }
+
+        var configDelivered = false;
+        if (typeof bridge.onConfig === "function") {
+          bridge.onConfig(function (cfgPayload) {
+            configDelivered = true;
+            var wasSaving = saving;
+            saving = false;
+            statusOverride = null;
+            readHostContext();
+            loadConfigPayload(cfgPayload);
+            if (wasSaving) {
+              statusOverride = { text: "Saved", tone: "success" };
+              refreshUI(false);
+            }
+          });
+        }
+        if (!configDelivered && typeof bridge.getConfig === "function") {
+          readHostContext();
+          loadConfigPayload(bridge.getConfig());
+        } else if (!configDelivered) {
+          loadConfigPayload({});
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

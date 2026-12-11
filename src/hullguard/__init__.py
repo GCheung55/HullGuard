@@ -2,6 +2,7 @@
 
 from hullguard.analyzer import analyze_stream
 from hullguard.config import HullGuardConfig, migrate_config
+from hullguard.config_ui import render_config_ui
 from hullguard.inspector import (
     InspectionReport,
     LayerDiagnostic,
@@ -52,6 +53,7 @@ __all__ = [
     "partition_z_segments",
     "process_gcode_file",
     "read_3mf_settings",
+    "render_config_ui",
     "rewrite_stream",
 ]
 
