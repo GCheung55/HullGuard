@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HullGuard Configuration — Validation Errors</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    /* Enforce flat elevation across all elements */
+    *,
+    *::before,
+    *::after {
+      box-shadow: none !important;
+    }
+
+    /* Pill-shaped range slider for solid_flow_mult */
+    input[type="range"].hull-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      background: #e7e5e4;
+      border: 1px solid #a6a09b;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"].hull-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #ffffff;
+      border: 2px solid #00786f;
+      cursor: pointer;
+    }
+    input[type="range"].hull-slider::-webkit-slider-thumb:hover {
+      background: #f0fdfa;
+      border-color: #009689;
+    }
+    input[type="range"].hull-slider::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #ffffff;
+      border: 2px solid #00786f;
+      cursor: pointer;
+    }
+
+    input[type="text"]:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    button:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid #a6a09b;
+      outline-offset: 1px;
+    }
+
+    /* Hide default details marker */
+    details > summary::-webkit-details-marker {
+      display: none;
+    }
+    details:not([open]) > summary {
+      border-bottom-width: 0;
+    }
+    details[open] .accordion-chevron {
+      transform: rotate(180deg);
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased min-h-screen flex flex-col">
+
+  <!-- 1. Header Bar -->
+  <header class="w-full bg-surface-container-low border-b border-outline-variant">
+    <div class="max-w-max-width mx-auto px-margin-dialog py-md flex flex-col sm:flex-row sm:items-start sm:justify-between gap-gutter">
+      <div class="flex flex-col gap-xs">
+        <h1 data-design-text-token="page-title" class="font-title text-page-title text-on-surface text-balance">
+          HullGuard Configuration
+        </h1>
+        <p data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty max-w-prose">
+          Attenuate internal solid-infill flow on sparse-to-solid transition layers to reduce the Benchy hull line.
+        </p>
+      </div>
+      <div class="shrink-0">
+        <span
+          data-component-id="badge-plugins-dialog"
+          data-component-type="badge"
+          data-component-variant="outline"
+          data-design-text-token="badge-label"
+          class="inline-flex items-center px-sm py-xs border border-outline-variant bg-surface text-on-surface font-label text-badge-label whitespace-nowrap rounded-lg"
+        >
+          Plugins Dialog
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Single-Column Dialog Content -->
+  <main class="w-full max-w-max-width mx-auto px-margin-dialog py-md flex-1 flex flex-col gap-md">
+
+    <!-- 2. Legacy Config Migration Notice (shadcn Alert) -->
+    <div
+      role="status"
+      aria-live="polite"
+      data-component-id="alert-legacy-migration"
+      data-component-type="alert"
+      data-component-variant="caution"
+      class="w-full bg-tertiary-container/20 border border-outline-variant border-l-[3px] border-l-tertiary px-md py-gutter flex items-start gap-gutter rounded-md"
+    >
+      <svg class="w-4 h-4 text-tertiary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+        <line x1="12" y1="9" x2="12" y2="13"></line>
+        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+      </svg>
+      <p data-design-text-token="body-description" class="font-body text-body-description text-on-tertiary-container text-pretty">
+        Migrated legacy config: removed <code class="font-mono text-mono-value bg-surface px-xs border border-outline-variant text-on-surface rounded-md">enable_speed_smoothing</code> — click Save to persist cleaned 13-field settings.
+      </p>
+    </div>
+
+    <!-- 3. Primary Tuning Card (shadcn Card — 3 Everyday Controls) -->
+    <section
+      aria-labelledby="primary-tuning-heading"
+      data-component-id="card-primary-tuning"
+      data-component-type="card"
+      data-component-variant="default"
+      class="w-full bg-surface border border-outline-variant rounded-lg overflow-hidden"
+    >
+      <div class="px-md py-gutter border-b border-outline-variant flex flex-col gap-xs">
+        <h2 id="primary-tuning-heading" data-design-text-token="section-heading" class="font-section text-section-heading text-on-surface">
+          Primary Tuning
+        </h2>
+        <p data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant">
+          Everyday settings adjusted between test prints.
+        </p>
+      </div>
+
+      <div class="divide-y divide-outline-variant">
+        <!-- Control 1: Enable HullGuard (enabled) -->
+        <div class="p-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter">
+          <div class="flex flex-col gap-xs min-w-0">
+            <div class="flex items-center gap-sm flex-wrap">
+              <label for="switch-enabled" data-design-text-token="field-label" class="font-label text-field-label text-on-surface cursor-pointer">
+                Enable HullGuard
+              </label>
+              <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">enabled</code>
+            </div>
+            <p id="desc-enabled" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+              Master switch to activate or bypass HullGuard flow attenuation during slicing.
+            </p>
+          </div>
+          <div class="shrink-0 flex items-center">
+            <button
+              id="switch-enabled"
+              type="button"
+              role="switch"
+              aria-checked="true"
+              aria-describedby="desc-enabled"
+              data-component-id="switch-enabled"
+              data-component-type="switch"
+              data-component-variant="primary"
+              class="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline focus-visible:ring-offset-2"
+            >
+              <span class="sr-only">Toggle Enable HullGuard</span>
+              <span class="switch-thumb pointer-events-none block h-4 w-4 rounded-full bg-surface transition-transform translate-x-4"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Control 2: Solid Infill Flow Multiplier (solid_flow_mult) -->
+        <div class="p-md flex flex-col gap-sm">
+          <div class="flex flex-col gap-xs">
+            <div class="flex items-center gap-sm flex-wrap">
+              <label for="input-solid-flow-mult" data-design-text-token="field-label" class="font-label text-field-label text-on-surface">
+                Solid Infill Flow Multiplier
+              </label>
+              <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">solid_flow_mult</code>
+            </div>
+            <p id="desc-solid-flow-mult" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+              Multiplies extrusion flow on transition solid-infill layers (0.75–1.00). Lower values relieve outward hull bulge.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap sm:flex-nowrap items-center gap-gutter pt-xs">
+            <input
+              id="slider-solid-flow-mult"
+              type="range"
+              min="0.75"
+              max="1.00"
+              step="0.01"
+              value="0.75"
+              aria-label="Solid Infill Flow Multiplier Slider"
+              aria-describedby="desc-solid-flow-mult err-solid-flow-mult"
+              class="hull-slider w-full flex-1 cursor-pointer"
+            />
+            <div class="flex items-center gap-sm shrink-0">
+              <input
+                id="input-solid-flow-mult"
+                type="text"
+                inputmode="decimal"
+                value="0.50"
+                aria-invalid="true"
+                aria-describedby="desc-solid-flow-mult err-solid-flow-mult"
+                class="w-24 h-9 px-sm bg-surface border border-error font-mono text-mono-value text-error text-right tabular-nums rounded-md"
+              />
+              <span
+                id="badge-flow-relief"
+                data-component-id="badge-flow-relief"
+                data-component-type="badge"
+                data-component-variant="secondary"
+                data-design-text-token="badge-label"
+                class="h-9 px-sm inline-flex items-center bg-surface-container border border-outline-variant font-mono text-badge-label text-on-surface tabular-nums whitespace-nowrap rounded-lg"
+              >
+                -50% flow
+              </span>
+            </div>
+          </div>
+          <p id="err-solid-flow-mult" role="alert" data-design-text-token="body-description" class="font-body text-body-description text-error">
+            Must be between 0.75 and 1.00
+          </p>
+        </div>
+
+        <!-- Control 3: Propagate Layers (propagate_layers) -->
+        <div class="p-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter">
+          <div class="flex flex-col gap-xs min-w-0">
+            <div class="flex items-center gap-sm flex-wrap">
+              <label for="input-propagate-layers" data-design-text-token="field-label" class="font-label text-field-label text-on-surface">
+                Propagate Layers
+              </label>
+              <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">propagate_layers</code>
+            </div>
+            <p id="desc-propagate-layers" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-balance">
+              Additional layers above each sparse-to-solid transition to continue attenuating flow (0–10).
+            </p>
+          </div>
+          <div class="shrink-0">
+            <input
+              id="input-propagate-layers"
+              type="text"
+              inputmode="numeric"
+              value="1"
+              aria-describedby="desc-propagate-layers"
+              class="w-24 h-9 px-sm bg-surface border border-outline-variant font-mono text-mono-value text-on-surface text-right tabular-nums rounded-md"
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Advanced Settings Accordion (Expanded to Showcase All 10 Settings) -->
+    <details
+      open
+      data-component-id="accordion-advanced-settings"
+      data-component-type="accordion"
+      data-component-variant="default"
+      class="w-full bg-surface border border-outline-variant rounded-lg overflow-hidden"
+    >
+      <summary class="px-md py-gutter bg-surface-container-low hover:bg-surface-container border-b border-outline-variant flex items-center justify-between gap-gutter cursor-pointer select-none list-none transition-colors">
+        <div class="flex items-center gap-sm">
+          <svg class="accordion-chevron w-4 h-4 text-on-surface-variant transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+          <span data-design-text-token="section-heading" class="font-section text-section-heading text-on-surface">
+            Advanced Settings (10)
+          </span>
+        </div>
+        <div class="flex items-center gap-sm shrink-0">
+          <span
+            data-component-id="badge-advanced-errors"
+            data-component-type="badge"
+            data-component-variant="destructive"
+            data-design-text-token="badge-label"
+            class="px-sm py-xs border border-error bg-error text-on-error font-label text-badge-label tabular-nums whitespace-nowrap rounded-lg inline-flex items-center"
+          >
+            2 errors
+          </span>
+          <span
+            data-component-id="badge-customized-count"
+            data-component-type="badge"
+            data-component-variant="outline"
+            data-design-text-token="badge-label"
+            class="px-sm py-xs border border-primary-container bg-primary-container/10 text-primary font-label text-badge-label tabular-nums whitespace-nowrap rounded-lg inline-flex items-center"
+          >
+            2 customized
+          </span>
+        </div>
+      </summary>
+
+      <div class="divide-y divide-outline-variant">
+        <!-- Group 1: FLOW & RESYNC -->
+        <div class="p-md flex flex-col gap-md">
+          <h3 data-design-text-token="group-label" class="font-label text-group-label uppercase text-on-surface-variant">
+            FLOW &amp; RESYNC
+          </h3>
+
+          <div class="divide-y divide-outline-variant">
+            <!-- Switch 1: Attenuate transition bridges -->
+            <div class="py-gutter first:pt-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter">
+              <div class="flex flex-col gap-xs min-w-0">
+                <div class="flex items-center gap-sm flex-wrap">
+                  <label for="switch-transition-bridges" data-design-text-token="field-label" class="font-label text-field-label text-on-surface cursor-pointer">
+                    Attenuate transition bridges
+                  </label>
+                  <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">attenuate_transition_bridges</code>
+                </div>
+                <p id="desc-transition-bridges" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+                  Apply flow attenuation to internal bridge layers that directly cap sparse infill.
+                </p>
+              </div>
+              <div class="shrink-0 flex items-center">
+                <button
+                  id="switch-transition-bridges"
+                  type="button"
+                  role="switch"
+                  aria-checked="true"
+                  aria-describedby="desc-transition-bridges"
+                  data-component-id="switch-transition-bridges"
+                  data-component-type="switch"
+                  data-component-variant="primary"
+                  class="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline focus-visible:ring-offset-2"
+                >
+                  <span class="sr-only">Toggle Attenuate transition bridges</span>
+                  <span class="switch-thumb pointer-events-none block h-4 w-4 rounded-full bg-surface transition-transform translate-x-4"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Switch 2: Preserve top-surface backing layer -->
+            <div class="py-gutter flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter">
+              <div class="flex flex-col gap-xs min-w-0">
+                <div class="flex items-center gap-sm flex-wrap">
+                  <label for="switch-preserve-top" data-design-text-token="field-label" class="font-label text-field-label text-on-surface cursor-pointer">
+                    Preserve top-surface backing layer
+                  </label>
+                  <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">preserve_top_backing_layer</code>
+                </div>
+                <p id="desc-preserve-top" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+                  Keep full extrusion flow on the solid layer immediately supporting visible top surfaces.
+                </p>
+              </div>
+              <div class="shrink-0 flex items-center">
+                <button
+                  id="switch-preserve-top"
+                  type="button"
+                  role="switch"
+                  aria-checked="true"
+                  aria-describedby="desc-preserve-top"
+                  data-component-id="switch-preserve-top"
+                  data-component-type="switch"
+                  data-component-variant="primary"
+                  class="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline focus-visible:ring-offset-2"
+                >
+                  <span class="sr-only">Toggle Preserve top-surface backing layer</span>
+                  <span class="switch-thumb pointer-events-none block h-4 w-4 rounded-full bg-surface transition-transform translate-x-4"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Switch 3: Graduated flow decay -->
+            <div class="py-gutter flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter">
+              <div class="flex flex-col gap-xs min-w-0">
+                <div class="flex items-center gap-sm flex-wrap">
+                  <label for="switch-graduated-decay" data-design-text-token="field-label" class="font-label text-field-label text-on-surface cursor-pointer">
+                    Graduated flow decay
+                  </label>
+                  <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">enable_graduated_flow_decay</code>
+                </div>
+                <p id="desc-graduated-decay" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+                  Step flow multiplier linearly back toward 1.00 across propagated layers above the transition.
+                </p>
+              </div>
+              <div class="shrink-0 flex items-center">
+                <button
+                  id="switch-graduated-decay"
+                  type="button"
+                  role="switch"
+                  aria-checked="true"
+                  aria-describedby="desc-graduated-decay"
+                  data-component-id="switch-graduated-decay"
+                  data-component-type="switch"
+                  data-component-variant="primary"
+                  class="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline focus-visible:ring-offset-2"
+                >
+                  <span class="sr-only">Toggle Graduated flow decay</span>
+                  <span class="switch-thumb pointer-events-none block h-4 w-4 rounded-full bg-surface transition-transform translate-x-4"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Select: M82 Resync Mode -->
+            <div class="pt-gutter flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter">
+              <div class="flex flex-col gap-xs min-w-0">
+                <div class="flex items-center gap-sm flex-wrap">
+                  <label for="select-m82-resync" data-design-text-token="field-label" class="font-label text-field-label text-on-surface">
+                    M82 Resync Mode
+                  </label>
+                  <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">m82_resync_mode</code>
+                </div>
+                <p data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+                  Controls how absolute extruder E-positions are resynchronized after attenuated moves.
+                </p>
+              </div>
+              <div class="shrink-0">
+                <select
+                  id="select-m82-resync"
+                  data-component-id="select-m82-resync"
+                  data-component-type="select"
+                  data-component-variant="default"
+                  class="w-full sm:w-auto min-w-52 h-9 px-sm bg-surface border border-outline-variant font-body text-field-label text-on-surface cursor-pointer rounded-md"
+                >
+                  <option value="local_g92" selected>Local G92 resync (default)</option>
+                  <option value="propagate_e">Propagate E offset</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Group 2: DETECTION THRESHOLDS -->
+        <div class="p-md flex flex-col gap-md">
+          <h3 data-design-text-token="group-label" class="font-label text-group-label uppercase text-on-surface-variant">
+            DETECTION THRESHOLDS
+          </h3>
+
+          <div class="divide-y divide-outline-variant">
+            <!-- Row 1: Minimum Solid Extrusion (Validation Error) -->
+            <div class="py-gutter first:pt-0 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-gutter">
+              <div class="flex flex-col gap-xs min-w-0">
+                <div class="flex items-center gap-sm flex-wrap">
+                  <label for="input-min-solid-e" data-design-text-token="field-label" class="font-label text-field-label text-on-surface">
+                    Minimum Solid Extrusion
+                  </label>
+                  <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">min_solid_e_mm</code>
+                </div>
+                <p id="desc-min-solid-e" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+                  Minimum solid-infill filament extruded on a layer (mm) before it qualifies as a transition layer (&gt;= 0.0).
+                </p>
+              </div>
+              <div class="shrink-0 flex flex-col items-start sm:items-end gap-xs">
+                <input
+                  id="input-min-solid-e"
+                  type="text"
+                  inputmode="decimal"
+                  value="-1.0"
+                  aria-invalid="true"
+                  aria-describedby="desc-min-solid-e err-min-solid-e"
+                  class="w-24 h-9 px-sm bg-surface border border-error font-mono text-mono-value text-error text-right tabular-nums rounded-md"
+                />
+                <p id="err-min-solid-e" role="alert" data-design-text-token="body-description" class="font-body text-body-description text-error whitespace-nowrap">
+                  Must be &gt;= 0.0
+                </p>
+              </div>
+            </div>
+
+            <!-- Row 2: Solid Jump Ratio -->
+            <div class="py-gutter flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter">
+              <div class="flex flex-col gap-xs min-w-0">
+                <div class="flex items-center gap-sm flex-wrap">
+                  <label for="input-solid-jump-ratio" data-design-text-token="field-label" class="font-label text-field-label text-on-surface">
+                    Solid Jump Ratio
+                  </label>
+                  <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">solid_jump_ratio</code>
+                </div>
+                <p id="desc-solid-jump-ratio" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+                  Minimum ratio of current-layer to previous-layer solid extrusion required to trigger transition detection (&gt;= 1.0).
+                </p>
+              </div>
+              <div class="shrink-0">
+                <input
+                  id="input-solid-jump-ratio"
+                  type="text"
+                  inputmode="decimal"
+                  value="3.0"
+                  aria-describedby="desc-solid-jump-ratio"
+                  class="w-24 h-9 px-sm bg-surface border border-outline-variant font-mono text-mono-value text-on-surface text-right tabular-nums rounded-md"
+                />
+              </div>
+            </div>
+
+            <!-- Row 3: Minimum Previous Sparse Extrusion -->
+            <div class="pt-gutter flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter">
+              <div class="flex flex-col gap-xs min-w-0">
+                <div class="flex items-center gap-sm flex-wrap">
+                  <label for="input-min-prev-sparse-e" data-design-text-token="field-label" class="font-label text-field-label text-on-surface">
+                    Minimum Previous Sparse Extrusion
+                  </label>
+                  <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">min_prev_sparse_e_mm</code>
+                </div>
+                <p id="desc-min-prev-sparse-e" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+                  Minimum sparse-infill extrusion on the preceding layer (mm) confirming a sparse-to-solid transition (&gt;= 0.0).
+                </p>
+              </div>
+              <div class="shrink-0">
+                <input
+                  id="input-min-prev-sparse-e"
+                  type="text"
+                  inputmode="decimal"
+                  value="0.2"
+                  aria-describedby="desc-min-prev-sparse-e"
+                  class="w-24 h-9 px-sm bg-surface border border-outline-variant font-mono text-mono-value text-on-surface text-right tabular-nums rounded-md"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Group 3: DIAGNOSTICS -->
+        <div class="p-md flex flex-col gap-md">
+          <h3 data-design-text-token="group-label" class="font-label text-group-label uppercase text-on-surface-variant">
+            DIAGNOSTICS
+          </h3>
+
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter">
+            <div class="flex flex-col gap-xs min-w-0">
+              <div class="flex items-center gap-sm flex-wrap">
+                <label for="switch-debug-comments" data-design-text-token="field-label" class="font-label text-field-label text-on-surface cursor-pointer">
+                  Emit debug G-code comments
+                </label>
+                <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">emit_debug_comments</code>
+              </div>
+              <p id="desc-debug-comments" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
+                Write per-layer HullGuard flow multiplier and resync markers into the exported G-code.
+              </p>
+            </div>
+            <div class="shrink-0 flex items-center">
+              <button
+                id="switch-debug-comments"
+                type="button"
+                role="switch"
+                aria-checked="false"
+                aria-describedby="desc-debug-comments"
+                data-component-id="switch-debug-comments"
+                data-component-type="switch"
+                data-component-variant="primary"
+                class="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent bg-outline-variant transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline focus-visible:ring-offset-2"
+              >
+                <span class="sr-only">Toggle Emit debug G-code comments</span>
+                <span class="switch-thumb pointer-events-none block h-4 w-4 rounded-full bg-surface transition-transform translate-x-0"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Group 4: EXPERT / CAUTION (Highlighted Safeguard Container) -->
+        <div class="p-md">
+          <div
+            data-component-id="container-expert-caution"
+            data-component-type="card"
+            data-component-variant="caution"
+            class="bg-tertiary-container/15 border border-outline-variant border-l-[3px] border-l-tertiary p-md flex flex-col gap-gutter rounded-md"
+          >
+            <div class="flex flex-col gap-sm">
+              <span
+                data-component-id="badge-expert-caution"
+                data-component-type="badge"
+                data-component-variant="caution"
+                data-design-text-token="badge-label"
+                class="inline-flex items-center w-fit px-sm py-xs bg-tertiary-container text-on-tertiary-container border border-tertiary font-label text-badge-label uppercase rounded-lg"
+              >
+                EXPERT / CAUTION
+              </span>
+              <p data-design-text-token="body-description" class="font-body text-body-description text-on-tertiary-container text-pretty">
+                Only modify these OrcaSlicer <code class="font-mono text-mono-value bg-surface px-xs border border-outline-variant rounded-md">;TYPE:</code> / <code class="font-mono text-mono-value bg-surface px-xs border border-outline-variant rounded-md">; FEATURE:</code> names if you inspect your G-code comments—mismatched or overlapping names can disable detection or affect visible surfaces.
+              </p>
+            </div>
+
+            <div class="flex flex-col gap-gutter">
+              <div class="flex flex-col gap-xs">
+                <div class="flex items-center gap-sm flex-wrap">
+                  <label for="textarea-target-solid" data-design-text-token="field-label" class="font-label text-field-label text-on-surface">
+                    Target solid feature types
+                  </label>
+                  <code class="font-mono text-badge-label text-on-surface-variant bg-surface px-xs border border-outline-variant rounded-md">target_solid_types</code>
+                </div>
+                <textarea
+                  id="textarea-target-solid"
+                  rows="3"
+                  aria-invalid="true"
+                  aria-describedby="err-target-solid"
+                  class="w-full p-sm bg-surface border border-error font-mono text-mono-value text-on-surface resize-y rounded-md"
+                >Internal solid infill
+Top surface</textarea>
+                <p id="err-target-solid" role="alert" data-design-text-token="body-description" class="font-body text-body-description text-on-error-container">
+                  Overlap detected: &#39;Top surface&#39; cannot appear in both target_solid_types and excluded_surface_types
+                </p>
+              </div>
+
+              <div class="flex flex-col gap-xs">
+                <div class="flex items-center gap-sm flex-wrap">
+                  <label for="textarea-excluded-surface" data-design-text-token="field-label" class="font-label text-field-label text-on-surface">
+                    Excluded surface feature types
+                  </label>
+                  <code class="font-mono text-badge-label text-on-surface-variant bg-surface px-xs border border-outline-variant rounded-md">excluded_surface_types</code>
+                </div>
+                <textarea
+                  id="textarea-excluded-surface"
+                  rows="3"
+                  aria-invalid="true"
+                  aria-describedby="err-excluded-surface"
+                  class="w-full p-sm bg-surface border border-error font-mono text-mono-value text-on-surface resize-y rounded-md"
+                >Top surface
+Bottom surface</textarea>
+                <p id="err-excluded-surface" role="alert" data-design-text-token="body-description" class="font-body text-body-description text-on-error-container">
+                  Overlap detected: &#39;Top surface&#39; cannot appear in both target_solid_types and excluded_surface_types
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </details>
+
+  </main>
+
+  <!-- 5. Sticky Action Footer Bar -->
+  <footer class="sticky bottom-0 z-10 w-full bg-surface-container-low border-t border-outline-variant">
+    <div class="max-w-max-width mx-auto px-margin-dialog py-gutter flex flex-wrap items-center justify-between gap-gutter">
+      <button
+        id="btn-restore-defaults"
+        type="button"
+        data-component-id="button-restore-defaults"
+        data-component-type="button"
+        data-component-variant="secondary"
+        class="h-9 px-md bg-secondary hover:bg-surface-container border border-outline-variant text-on-secondary font-label text-field-label cursor-pointer transition-colors rounded-md"
+      >
+        <span data-design-text-token="field-label">Restore Defaults</span>
+      </button>
+
+      <div class="flex items-center gap-gutter">
+        <span id="status-caption" data-design-text-token="body-description" class="font-body text-body-description text-error">
+          Fix 3 validation errors before saving
+        </span>
+        <button
+          id="btn-save"
+          type="button"
+          disabled
+          aria-disabled="true"
+          data-component-id="button-save"
+          data-component-type="button"
+          data-component-variant="primary"
+          class="h-9 px-md bg-primary/15 border border-outline-variant text-on-surface/65 font-label text-field-label cursor-not-allowed rounded-md"
+        >
+          <span data-design-text-token="field-label">Save</span>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const slider = document.getElementById('slider-solid-flow-mult');
+      const flowInput = document.getElementById('input-solid-flow-mult');
+      const flowBadge = document.getElementById('badge-flow-relief');
+      const statusCaption = document.getElementById('status-caption');
+
+      function markDirty() {
+        statusCaption.textContent = 'Unsaved changes';
+      }
+
+      document.querySelectorAll('[role="switch"]').forEach(function (switchBtn) {
+        const thumb = switchBtn.querySelector('.switch-thumb');
+        switchBtn.addEventListener('click', function () {
+          const isChecked = switchBtn.getAttribute('aria-checked') === 'true';
+          const next = !isChecked;
+          switchBtn.setAttribute('aria-checked', String(next));
+          if (next) {
+            switchBtn.classList.remove('bg-outline-variant');
+            switchBtn.classList.add('bg-primary');
+            thumb.classList.remove('translate-x-0');
+            thumb.classList.add('translate-x-4');
+          } else {
+            switchBtn.classList.remove('bg-primary');
+            switchBtn.classList.add('bg-outline-variant');
+            thumb.classList.remove('translate-x-4');
+            thumb.classList.add('translate-x-0');
+          }
+          markDirty();
+        });
+      });
+
+      function updateFlowUI(val) {
+        const num = parseFloat(val);
+        if (!Number.isFinite(num)) return;
+        const clamped = Math.min(1.0, Math.max(0.75, num));
+        const pct = Math.round((clamped - 1.0) * 100);
+        flowBadge.textContent = (pct === 0 ? '0' : String(pct)) + '% flow';
+      }
+
+      slider.addEventListener('input', function () {
+        flowInput.value = parseFloat(slider.value).toFixed(2);
+        updateFlowUI(slider.value);
+        markDirty();
+      });
+
+      flowInput.addEventListener('input', function () {
+        const num = parseFloat(flowInput.value);
+        if (Number.isFinite(num) && num >= 0.75 && num <= 1.0) {
+          slider.value = String(num);
+          updateFlowUI(num);
+        }
+        markDirty();
+      });
+
+      document.getElementById('btn-save').addEventListener('click', function () {
+        statusCaption.textContent = 'Saved';
+      });
+    })();
+  </script>
+</body>
+</html>
