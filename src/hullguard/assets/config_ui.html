@@ -1338,6 +1338,7 @@
             var current = wasLoadedError ? false : Boolean(values[field.name]);
             var next = !current;
             values[field.name] = next;
+            switchBtn.setAttribute("aria-checked", next ? "true" : "false");
             onUserEdit();
           });
         } else if (field.kind === "int" || field.kind === "float") {
@@ -1731,6 +1732,13 @@
             if (cmpVal === "__invalid__" || !valuesEqual(cmpVal, f.default)) {
               advCustomized += 1;
             }
+          }
+
+          if (f.kind === "bool") {
+            ctrl.input.setAttribute(
+              "aria-checked",
+              !loadedErrors[f.name] && Boolean(values[f.name]) ? "true" : "false"
+            );
           }
 
           var disableControl = Boolean(hostContext.readOnly || saving);
