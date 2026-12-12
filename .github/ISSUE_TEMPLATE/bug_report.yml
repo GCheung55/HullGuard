@@ -1,0 +1,68 @@
+name: Bug Report
+description: Report a bug in HullGuard flow attenuation, CLI, or custom Config UI
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please provide your slicer environment and diagnostic output so we can reproduce the issue quickly.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to see instead.
+    validations:
+      required: true
+
+  - type: input
+    id: hullguard_version
+    attributes:
+      label: HullGuard version
+      placeholder: e.g. 0.0.3 or commit SHA
+    validations:
+      required: true
+
+  - type: input
+    id: orcaslicer_version
+    attributes:
+      label: OrcaSlicer version & OS
+      placeholder: e.g. OrcaSlicer 2.5.0-dev on macOS 15.2 / Windows 11 / Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: dropdown
+    id: extrusion_mode
+    attributes:
+      label: Firmware / Extrusion mode
+      options:
+        - "Klipper (M83 relative E)"
+        - "Marlin / Prusa (M82 absolute E)"
+        - "Bambu Lab (M83 / M82)"
+        - "Other / Unsure"
+    validations:
+      required: true
+
+  - type: textarea
+    id: config_json
+    attributes:
+      label: HullGuard configuration JSON
+      description: Paste your active HullGuard config JSON (or note if using defaults).
+      render: json
+
+  - type: textarea
+    id: inspect_output
+    attributes:
+      label: "`--inspect` output or error logs"
+      description: |
+        If possible, run `hullguard --inspect --in <file.gcode> --3mf <file.3mf>` and paste the output (or OrcaSlicer `RecoverableError` text).
+      render: shell
+
+  - type: textarea
+    id: repro_steps
+    attributes:
+      label: Steps to reproduce & sample files
+      description: Steps to reproduce the issue. Attach a compressed `.3mf` or `.gcode` snippet if helpful.
+    validations:
+      required: true

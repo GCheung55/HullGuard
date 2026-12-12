@@ -1,0 +1,92 @@
+name: Release Wheel
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Wheel (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install project and dev dependencies
+        run: uv sync --extra dev --python 3.12
+
+      - name: Verify tag matches package version
+        run: |
+          uv run --no-sync python - <<'PY'
+          import os, pathlib, tomllib
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          expected_tag = f"v{version}"
+          assert tag == expected_tag, f"Tag {tag!r} does not match pyproject.toml version {expected_tag!r}"
+          print(f"Verified release tag {tag}")
+          PY
+
+      - name: Run test suite and CLI idempotency smoke test
+        run: uv run --no-sync python scripts/dev.py test
+
+      - name: Build wheel
+        run: uv build --wheel
+
+      - name: Verify built wheel installs cleanly without orca
+        run: |
+          uv run --no-sync python - <<'PY'
+          import hashlib, pathlib, subprocess, sys, tempfile
+
+          repo = pathlib.Path(".").resolve()
+          wheels = sorted((repo / "dist").glob("hullguard-*-py3-none-any.whl"))
+          assert wheels, "No wheel found in dist/"
+          wheel = wheels[-1]
+
+          with tempfile.TemporaryDirectory() as td:
+              venv_dir = pathlib.Path(td) / "venv"
+              subprocess.run(["uv", "venv", str(venv_dir), "--python", sys.executable], check=True)
+              vpy = venv_dir / "bin" / "python"
+              subprocess.run(
+                  ["uv", "pip", "install", "--python", str(vpy), "--no-deps", "--offline", str(wheel)],
+                  check=True,
+              )
+              subprocess.run(
+                  [
+                      str(vpy),
+                      "-c",
+                      "import hullguard; print(hullguard.__version__); assert 'hullguard-schema' in hullguard.render_config_ui()",
+                  ],
+                  cwd=td,
+                  check=True,
+              )
+
+          digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+          (repo / "dist" / "SHA256SUMS.txt").write_text(
+              f"{digest}  {wheel.name}\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/*.whl \
+            dist/SHA256SUMS.txt \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
