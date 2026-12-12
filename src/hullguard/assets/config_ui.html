@@ -608,14 +608,104 @@
       font-variant-numeric: tabular-nums;
     }
 
+    .hg-select-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      max-width: 100%;
+    }
+
     .hg-select {
-      min-width: 210px;
+      -webkit-appearance: none;
+      appearance: none;
+      background-image: none;
+      width: 100%;
+      min-width: 224px;
       max-width: 100%;
       height: 36px;
-      padding: 6px 10px;
+      padding: 6px 32px 6px 10px;
       font-family: var(--hg-font);
-      font-weight: 600;
+      font-weight: 500;
+      white-space: nowrap;
       cursor: pointer;
+    }
+
+    .hg-select:hover:not(:disabled) {
+      border-color: var(--hg-ring);
+      background-color: var(--hg-surface-container);
+    }
+
+    .hg-select option {
+      background-color: var(--hg-surface);
+      color: var(--hg-fg);
+    }
+
+    .hg-select-chevron {
+      position: absolute;
+      right: 10px;
+      width: 14px;
+      height: 14px;
+      color: var(--hg-muted);
+      pointer-events: none;
+      transition: transform 120ms ease, opacity 120ms ease;
+    }
+
+    .hg-select:disabled + .hg-select-chevron {
+      opacity: 0.45;
+    }
+
+    @supports (appearance: base-select) {
+      .hg-select,
+      .hg-select::picker(select) {
+        appearance: base-select;
+      }
+
+      .hg-select {
+        display: inline-flex;
+        align-items: center;
+      }
+
+      .hg-select::picker-icon {
+        display: none;
+      }
+
+      .hg-select:open + .hg-select-chevron {
+        transform: rotate(180deg);
+      }
+
+      .hg-select::picker(select) {
+        background-color: var(--hg-surface);
+        color: var(--hg-fg);
+        border: 1px solid var(--hg-border);
+        border-radius: var(--hg-radius);
+        padding: 4px;
+        margin-block: 4px;
+        font-family: var(--hg-font);
+        font-size: 13px;
+      }
+
+      .hg-select option {
+        padding: 6px 10px;
+        border-radius: var(--hg-radius-md);
+        color: var(--hg-fg);
+        background-color: transparent;
+        cursor: pointer;
+      }
+
+      .hg-select option:hover,
+      .hg-select option:focus-visible {
+        background-color: var(--hg-surface-container);
+      }
+
+      .hg-select option:checked {
+        background-color: var(--hg-accent-tint);
+        color: var(--hg-accent-ink);
+        font-weight: 600;
+      }
+
+      .hg-select option::checkmark {
+        color: var(--hg-accent-ink);
+      }
     }
 
     .hg-textarea {
@@ -1015,6 +1105,27 @@
         return svg;
       }
 
+      function createSelectChevron() {
+        var sampleSvg = document.querySelector(".hg-chevron");
+        var ns = sampleSvg ? sampleSvg.namespaceURI : null;
+        if (!ns) {
+          return document.createTextNode("");
+        }
+        var svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2");
+        svg.setAttribute("stroke-linecap", "square");
+        svg.setAttribute("stroke-linejoin", "miter");
+        svg.setAttribute("aria-hidden", "true");
+        svg.classList.add("hg-select-chevron");
+        var poly = document.createElementNS(ns, "polyline");
+        poly.setAttribute("points", "6 9 12 15 18 9");
+        svg.appendChild(poly);
+        return svg;
+      }
+
       function parseAndValidateSchema() {
         var scriptEl = document.getElementById("hullguard-schema");
         if (!scriptEl) {
@@ -1406,7 +1517,12 @@
             sel.appendChild(opt);
           }
 
-          slotEnum.appendChild(sel);
+          var selectWrap = document.createElement("div");
+          selectWrap.className = "hg-select-wrap";
+          selectWrap.appendChild(sel);
+          selectWrap.appendChild(createSelectChevron());
+
+          slotEnum.appendChild(selectWrap);
           splitEnum.appendChild(slotEnum);
           row.appendChild(splitEnum);
           row.appendChild(errEl);

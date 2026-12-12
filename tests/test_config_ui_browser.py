@@ -381,3 +381,111 @@ def test_preview_config_ui_script_output_in_chromium(page, tmp_path: Path) -> No
     assert "enable_flow_attenuation: false -> enabled: false" in banners
     assert page.locator("#err-solid_flow_mult").inner_text() == "Must be between 0.75 and 1.00."
     assert page.locator("#btn-save").is_disabled()
+
+
+def test_m82_resync_select_custom_styling_and_interaction(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    page.add_init_script(
+        """
+        window.__savedSelectPayloads = [];
+        (function () {
+          var cfgCb = null;
+          var themeCb = null;
+          var ctx = { scope: "global", readOnly: false, hasPresetOverride: false };
+          var currentCfg = {};
+          window.orca = {
+            getContext: function () { return Object.assign({}, ctx); },
+            getConfig: function () { return Object.assign({}, currentCfg); },
+            saveConfig: function (payload) {
+              window.__savedSelectPayloads.push(payload);
+              currentCfg = Object.assign({}, payload);
+              if (cfgCb) cfgCb(Object.assign({}, currentCfg));
+            },
+            restoreDefaults: function () {
+              currentCfg = {};
+              if (cfgCb) cfgCb({});
+            },
+            onConfig: function (cb) {
+              cfgCb = cb;
+              cb(Object.assign({}, currentCfg));
+            },
+            onTheme: function (cb) { themeCb = cb; }
+          };
+          window.__selectTestHost = {
+            setTheme: function (t) { if (themeCb) themeCb(t); },
+            setReadOnly: function (ro) { ctx.readOnly = ro; if (cfgCb) cfgCb(Object.assign({}, currentCfg)); }
+          };
+        })();
+        """
+    )
+    ui_file = tmp_path / "ui_select.html"
+    ui_file.write_text(render_config_ui(), encoding="utf-8")
+    page.goto(ui_file.as_uri())
+    page.add_style_tag(content=".hg-select, .hg-select-chevron { transition: none !important; }")
+
+    page.locator("#advanced-details > summary").click()
+    assert page.locator("#advanced-details").evaluate("el => el.open") is True
+
+    wrap = page.locator(".hg-select-wrap")
+    sel = wrap.locator("#field-m82_resync_mode")
+    chevron = wrap.locator(".hg-select-chevron")
+
+    sel.wait_for(state="visible")
+    assert sel.is_visible()
+    assert chevron.is_visible()
+    assert chevron.evaluate("el => getComputedStyle(el).pointerEvents") == "none"
+
+    # Light theme flat shadcn styling (never native auto/menulist)
+    page.evaluate('() => window.__selectTestHost.setTheme("light")')
+    light_styles = sel.evaluate(
+        """el => {
+          const cs = getComputedStyle(el);
+          return {
+            appearance: cs.appearance,
+            backgroundColor: cs.backgroundColor,
+            backgroundImage: cs.backgroundImage,
+            borderTopStyle: cs.borderTopStyle,
+            borderTopWidth: cs.borderTopWidth,
+            borderRadius: cs.borderRadius
+          };
+        }"""
+    )
+    assert light_styles["appearance"] in ("none", "base-select")
+    assert light_styles["backgroundColor"] == "rgb(255, 255, 255)"
+    assert light_styles["backgroundImage"] == "none"
+    assert light_styles["borderTopStyle"] == "solid"
+    assert light_styles["borderTopWidth"] == "1px"
+    input_radius = page.locator("#field-propagate_layers").evaluate(
+        "el => getComputedStyle(el).borderRadius"
+    )
+    assert light_styles["borderRadius"] == input_radius
+    assert float(light_styles["borderRadius"].removesuffix("px")) > 0
+
+    # Dark theme flat shadcn styling
+    page.evaluate('() => window.__selectTestHost.setTheme("dark")')
+    dark_styles = sel.evaluate(
+        """el => {
+          const cs = getComputedStyle(el);
+          return {
+            backgroundColor: cs.backgroundColor,
+            color: cs.color
+          };
+        }"""
+    )
+    assert dark_styles["backgroundColor"] == "rgb(28, 25, 23)"
+    assert dark_styles["color"] == "rgb(250, 250, 249)"
+
+    # Interactive selection, customized count, and save payload
+    sel.select_option("offset_propagate")
+    badge = page.locator("#badge-customized-count")
+    assert badge.is_visible()
+    assert badge.inner_text() == "1 customized"
+
+    page.locator("#btn-save").click()
+    saved_list = page.evaluate("() => window.__savedSelectPayloads")
+    assert len(saved_list) == 1
+    assert saved_list[0]["m82_resync_mode"] == "offset_propagate"
+
+    # Read-only disabling syncs select disabled state and dims custom chevron
+    page.evaluate("() => window.__selectTestHost.setReadOnly(true)")
+    assert sel.is_disabled()
+    assert chevron.evaluate("el => getComputedStyle(el).opacity") == "0.45"

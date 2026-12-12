@@ -33,7 +33,7 @@ HullGuard automates transition detection and targeted flow relief directly in po
   - Directional sparse-to-solid transition layer detection via decoupled solid-mass (`total_solid_e`) and sparse-infill (`sparse_infill_e`) per-layer analysis, with 2-layer lookback tolerating intervening bridge layers and `infill_combination` zero-sparse odd layers while excluding solid bottom shells.
   - Selective internal solid-infill and `Internal Bridge` (`attenuate_transition_bridges: bool = True`, excluding exterior `Bridge`) flow attenuation on flagged transition layers, with graduated linear decay (`enable_graduated_flow_decay: bool = True`) across propagated layers, top-surface backing protection (`preserve_top_backing_layer: bool = True`), `excluded_surface_types` exclusion (`"Top surface"`, `"Bottom surface"`), case-insensitive (`.casefold()`) feature matching, and local `G92` re-synchronization by default in `M82` mode.
   - Zero feedrate (`F`) mutation: HullGuard leaves all speed/feedrate tokens unmodified, composing cleanly with OrcaSlicer's `Smoothing Wall Speed Along Z Plugin` ([SoftFever/OrcaSlicer#16399](https://github.com/SoftFever/OrcaSlicer/issues/16399)).
-- **Configuration & Packaging:** Pure-Python `.whl` package ([`pyproject.toml`](../../pyproject.toml) with [`src/hullguard/`](../../src/hullguard/__init__.py)) installed via OrcaSlicer's bundled [`uv`](https://docs.astral.sh/uv/) tool. Plugin configuration resolves through OrcaSlicer's `PythonPluginBase.get_config()` / `get_default_config()` mechanism (capability name `"HullGuard"` omits `;`, which OrcaSlicer uses as an internal manifest delimiter).
+- **Configuration & Packaging:** Pure-Python `.whl` package ([`pyproject.toml`](../../pyproject.toml) with [`src/hullguard/`](../../src/hullguard/__init__.py)) installed via OrcaSlicer's bundled [`uv`](https://docs.astral.sh/uv/) tool. Plugin configuration resolves through OrcaSlicer's `PythonPluginBase.get_config()` / `get_default_config()` mechanism (capability name `"HullGuard"` omits `;`, which OrcaSlicer uses as an internal manifest delimiter), with `has_config_ui()` / `get_config_ui()` serving a self-contained offline HTML configuration UI ([`config_ui.py`](../../src/hullguard/config_ui.py) + [`assets/config_ui.html`](../../src/hullguard/assets/config_ui.html), see [`custom-config-ui.md`](custom-config-ui.md)) and automatic legacy key migration via `migrate_config()`.
 
 ### 1.3 Non-Goals
 
@@ -70,12 +70,13 @@ HullGuard automates transition detection and targeted flow relief directly in po
 
 ### 3.1 Architecture & Module Boundaries
 
-The codebase enforces a strict isolation boundary: core modules ([`__init__.py`](../../src/hullguard/__init__.py), [`models.py`](../../src/hullguard/models.py), [`config.py`](../../src/hullguard/config.py), [`parser.py`](../../src/hullguard/parser.py), [`analyzer.py`](../../src/hullguard/analyzer.py), [`solver.py`](../../src/hullguard/solver.py), [`rewriter.py`](../../src/hullguard/rewriter.py), [`pipeline.py`](../../src/hullguard/pipeline.py), [`cli.py`](../../src/hullguard/cli.py)) import **only the Python `>=3.12` standard library** and have zero dependency on `orca`. Only [`orca_plugin.py`](../../src/hullguard/orca_plugin.py) imports `orca`.
+The codebase enforces a strict isolation boundary: core modules ([`__init__.py`](../../src/hullguard/__init__.py), [`models.py`](../../src/hullguard/models.py), [`config.py`](../../src/hullguard/config.py), [`config_ui.py`](../../src/hullguard/config_ui.py), [`parser.py`](../../src/hullguard/parser.py), [`analyzer.py`](../../src/hullguard/analyzer.py), [`solver.py`](../../src/hullguard/solver.py), [`rewriter.py`](../../src/hullguard/rewriter.py), [`pipeline.py`](../../src/hullguard/pipeline.py), [`inspector.py`](../../src/hullguard/inspector.py), [`cli.py`](../../src/hullguard/cli.py)) import **only the Python `>=3.12` standard library** and have zero dependency on `orca`. Only [`orca_plugin.py`](../../src/hullguard/orca_plugin.py) imports `orca`.
 
 ```mermaid
 flowchart LR
     CLI["cli.py (Standalone CLI / Post-Proc Hook)"] --> Pipe["pipeline.py (Streaming Atomic I/O)"]
     Host["orca_plugin.py (OrcaSlicer 2.5+ Adapter)"] --> Pipe
+    Host --> UI["config_ui.py + assets/config_ui.html"]
     Pipe --> P1["analyzer.py (Pass 1 Stream)"]
     P1 --> Lex["parser.py (Dialect-Safe Lexer)"]
     P1 --> Det["solver.py (Transitions & Flow Multipliers)"]
@@ -85,6 +86,7 @@ flowchart LR
     Cfg --> Det
     Cfg --> P2
     Cfg --> Pipe
+    Cfg --> UI
 ```
 
 ### 3.2 Host Plugin Interface Contract ([`orca_plugin.py`](../../src/hullguard/orca_plugin.py))
@@ -107,6 +109,12 @@ class HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase):
     def get_default_config(self) -> dict[str, Any]:
         return HullGuardConfig().to_dict()
 
+    def has_config_ui(self) -> bool:
+        return True
+
+    def get_config_ui(self) -> str:
+        return render_config_ui()
+
     def execute(self, ctx: orca.slicing.SlicingPipelineContext) -> orca.ExecutionResult:
         ...
 ```
@@ -117,7 +125,7 @@ class HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase):
   - Attributes: `ctx.step`, `ctx.gcode_path: str`.
   - Optional method: `ctx.config_value(key: str)` — strictly for reading OrcaSlicer host slicer settings (e.g., `"gcode_flavor"`), **not** custom `HullGuardConfig` fields.
 - **Step Precondition:** If `ctx.step != orca.slicing.Step.psGCodePostProcess`, return `orca.ExecutionResult.success("")` immediately without reading or modifying any file. (OrcaSlicer invokes registered slicing capabilities across pipeline steps; returning `success` avoids logging false skip warnings on non-target steps.)
-- **Plugin Configuration Resolution:** Read effective JSON string via `self.get_config() -> str` (OrcaSlicer automatically resolves active preset overrides over global `data_dir()/orca_plugins/config.json`), parse with `json.loads(raw or "{}")`, validate that the decoded value is a JSON object (`dict`), and merge over `self.get_default_config()`.
+- **Plugin Configuration Resolution:** Read effective JSON string via `self.get_config() -> str` (OrcaSlicer automatically resolves active preset overrides over global `data_dir()/orca_plugins/config.json`), parse with `json.loads(raw or "{}")`, validate that the decoded value is a JSON object (`dict`), run `_load_config()` migration via `migrated, _ = migrate_config(decoded)` (folding legacy `enable_flow_attenuation: False` into `enabled: False` and stripping `DEPRECATED_CONFIG_KEYS`), merge over `self.get_default_config()`, and validate via `HullGuardConfig.from_mapping(merged)`.
 - **Output (`orca.ExecutionResult`):**
   - `orca.ExecutionResult.success(msg)`: Either non-target step no-op (`msg == ""`) or G-code processed and atomically replaced via `tempfile.NamedTemporaryFile(dir=Path(gcode_path).parent, prefix=".hullguard_", suffix=".tmp", delete=False, mode="w", encoding="utf-8", newline="")` followed by `os.replace(tmp_path, gcode_path)`.
   - `orca.ExecutionResult.skipped(reason)`: File left completely untouched (sentinel already present, `enabled == False`, binary `.bgcode`, volumetric `M200 D>0`, `0` layer markers, or no transition layers requiring attenuation).
@@ -141,7 +149,6 @@ class HullGuardConfig:
     min_prev_sparse_e_mm: float = 0.5        # [0.0, 10000.0] Min sparse infill ΔE on lookback layer to confirm sparse->solid
     propagate_layers: int = 2                # [0, 10]        Non-cascading extra solid layers flagged above each primary trigger
     # Flow attenuation
-    enable_flow_attenuation: bool = True
     attenuate_transition_bridges: bool = True
     preserve_top_backing_layer: bool = True
     enable_graduated_flow_decay: bool = True
@@ -163,7 +170,8 @@ class HullGuardConfig:
   - Validate `target_solid_types` is non-empty, and verify `{t.casefold() for t in target_solid_types}` is disjoint from `{t.casefold() for t in excluded_surface_types}` (raising `ValueError` on overlap so exclusion intent is never ambiguous).
 - **JSON Schema & Precedence:**
   - Effective config precedence: `HullGuardConfig` dataclass defaults < global `data_dir()/orca_plugins/config.json` (capability entry) < active OrcaSlicer preset plugin override (merged automatically by OrcaSlicer and returned by `self.get_config()`).
-  - `HullGuardConfig.to_dict()` converts tuple fields to `list[str]` for JSON compatibility (`get_default_config()`). `HullGuardConfig.from_mapping(data)` coerces lists to tuples, rejects unknown keys with `ValueError` (fail-closed to catch typos), and computes a deterministic 8-char SHA-256 `config_hash` over canonical sorted JSON for the sentinel comment.
+  - `DEPRECATED_CONFIG_KEYS` records retired keys (`enable_flow_attenuation` and removed `v0.0.2` speed-smoothing keys). `migrate_config(raw: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]` performs non-mutating migration by folding `enable_flow_attenuation: False` into `enabled: False` and stripping deprecated keys before validation; `config_validation_metadata() -> dict[str, Any]` exports machine-enforced defaults, bounds, field kinds, enum choices, and cross-field rules for `config_ui.py`.
+  - `HullGuardConfig.to_dict()` converts tuple fields to `list[str]` for JSON compatibility (`get_default_config()`). `HullGuardConfig.from_mapping(data)` coerces lists to tuples, remains fail-closed by rejecting unrecognized keys with `ValueError`, and computes a deterministic 8-char SHA-256 `config_hash` over canonical sorted JSON for the sentinel comment.
   - Malformed JSON, wrong field types, or out-of-range values raise `ValueError`, which `orca_plugin.py` maps to `RecoverableError` (preserving G-code untouched).
 
 ### 3.4 Internal Data Schemas ([`models.py`](../../src/hullguard/models.py))
@@ -226,7 +234,7 @@ class PipelineResult:
 
 `PREFLIGHT_CHECK` (`enabled` / `bgcode` / sentinel) → `PASS1_STREAM_ANALYZE` (`O(layers)` RAM, `M200` check) → `PARTITION_Z_SEGMENTS` → `COMPUTE_FLOW_MULTIPLIERS` → `PASS2_STREAM_REWRITE` (`O(1)` RAM to sibling temp file) → `ATOMIC_REPLACE`
 
-Define `flow_active = cfg.enable_flow_attenuation and cfg.solid_flow_mult < 1.0 and len(layer_flow_mults) > 0`. If `not flow_active`, skip Pass 2 and return `PipelineResult(PipelineStatus.SKIPPED, "No transition layers required")` with the original file untouched.
+Define `flow_active = cfg.solid_flow_mult < 1.0 and len(layer_flow_mults) > 0` (`cfg.enabled == False` is already handled in Preflight). If `not flow_active`, skip Pass 2 and return `PipelineResult(PipelineStatus.SKIPPED, "No transition layers required")` with the original file untouched.
 
 #### 3.5.2 Deterministic State-Machine Invariants
 
@@ -275,7 +283,7 @@ Define `flow_active = cfg.enable_flow_attenuation and cfg.solid_flow_mult < 1.0 
    - **Flow attenuation (executed on EVERY `G0`/`G1`/`G2`/`G3` containing `E`):**
      - Compute `delta_e = e_val` if `RELATIVE` else `e_val - in_e`; update `in_e = (in_e + e_val)` if `RELATIVE` else `e_val`.
      - Resolve `layer_mult = flagged_layers.get(layer_idx)` if `isinstance(flagged_layers, Mapping)` else `(cfg.solid_flow_mult if layer_idx in flagged_layers else None)`.
-     - `scale = layer_mult` iff `cfg.enable_flow_attenuation`, `not state.in_wipe`, `layer_mult is not None`, `state.current_type in effective_target_solid`, and `is_extruding_xy_move`; else `1.0`. If `scale != 1.0`, increment `counters.moves_flow_scaled`.
+     - `scale = layer_mult` iff `not state.in_wipe`, `layer_mult is not None`, `state.current_type in effective_target_solid`, and `is_extruding_xy_move`; else `1.0`. If `scale != 1.0`, increment `counters.moves_flow_scaled`.
      - `new_delta = delta_e * scale`; `out_e = out_e + new_delta`; `emitted_e = new_delta` if `RELATIVE` else `out_e`.
      - If `extrusion_mode == ABSOLUTE` and `cfg.m82_resync_mode == "local_g92"` and `abs(out_e - in_e) > 1e-6`: set `needs_m82_resync = True`.
      - Under `m82_resync_mode == "offset_propagate"`, never inject `G92`; rewrite every subsequent `E` token in `ABSOLUTE` mode (including retractions with `scale == 1.0`) whenever `abs(out_e - e_val) > 1e-6` until the slicer's next `G92 E`.
@@ -285,6 +293,8 @@ Define `flow_active = cfg.enable_flow_attenuation and cfg.solid_flow_mult < 1.0 
 ### 3.6 Internal Module, I/O & CLI Contracts
 
 - **Core Public APIs ([`src/hullguard/__init__.py`](../../src/hullguard/__init__.py)):**
+  - [`config.migrate_config(raw: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]`](../../src/hullguard/config.py)
+  - [`config_ui.render_config_ui() -> str`](../../src/hullguard/config_ui.py)
   - [`parser.parse_line(line: str) -> ParsedLine`](../../src/hullguard/parser.py)
   - [`analyzer.analyze_stream(lines: Iterable[str], cfg: HullGuardConfig) -> tuple[list[LayerStats], str | None]`](../../src/hullguard/analyzer.py) (second element is skip reason if `M200` detected)
   - [`solver.partition_z_segments(stats: Sequence[LayerStats]) -> list[list[LayerStats]]`](../../src/hullguard/solver.py)
@@ -334,7 +344,7 @@ Execute in strict sequential order. Each slice must pass its deterministic verif
 | **Slice 3: Z-Segmenter & Transition Flow Solver** | Implement `partition_z_segments()`, directional sparse-to-solid `compute_layer_flow_multipliers()` / `detect_transition_layers()` (2-layer bridge & `infill_combination` lookback, bottom-shell exclusion, non-cascading `propagate_layers`, `Internal Bridge` relief, graduated linear flow decay, top-surface backing protection). | `Create` [`src/hullguard/solver.py`](../../src/hullguard/solver.py)<br>`Create` [`tests/test_solver.py`](../../tests/test_solver.py) | `pytest -q tests/test_solver.py` |
 | **Slice 4: Streaming Pass-2 Rewriter (`M82`/`M83`, `G92`)** | Implement streaming `rewrite_stream()` with header-bounded sentinel placement, debug comments, `local_g92` & `offset_propagate` `M82` modes, retraction `E` preservation, `G2`/`G3` arcs, `-0.0` normalization, per-layer flow scaling, wipe bracketing, and zero feedrate mutation. | `Create` [`src/hullguard/rewriter.py`](../../src/hullguard/rewriter.py)<br>`Create` [`tests/test_rewriter.py`](../../tests/test_rewriter.py) | `pytest -q tests/test_rewriter.py` |
 | **Slice 5: End-to-End Streaming Pipeline, Atomic I/O & Standalone CLI** | Wire `process_gcode_file()` with `.bgcode` check, header sentinel scan, sibling `NamedTemporaryFile` atomic replace + `finally` cleanup, zero-change skip, and cross-platform `hullguard.cli` (positional `<gcode_path>` or `--in`/`--out`/`--in-place`, `--verify-idempotent`). | `Create` [`src/hullguard/pipeline.py`](../../src/hullguard/pipeline.py)<br>`Create` [`src/hullguard/cli.py`](../../src/hullguard/cli.py)<br>`Create` [`tests/test_pipeline_e2e.py`](../../tests/test_pipeline_e2e.py) | `pytest -q tests/test_pipeline_e2e.py && PYTHONPATH=src python -c "import subprocess, sys, tempfile, pathlib; p = pathlib.Path(tempfile.mkdtemp()) / 'out.gcode'; subprocess.run([sys.executable, '-m', 'hullguard.cli', '--in', 'tests/fixtures/benchy_klipper.gcode', '--out', str(p), '--verify-idempotent'], check=True)"` |
-| **Slice 6: OrcaSlicer Plugin Adapter & Wheel Packaging** | Implement `@orca.plugin` `HullGuardPlugin(orca.base)` and `HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase)` (`get_name`, `get_default_config`, `get_config`, `execute`), mockable `orca` host bridge tests, and final OrcaSlicer wheel metadata in `pyproject.toml`. | `Create` [`src/hullguard/orca_plugin.py`](../../src/hullguard/orca_plugin.py)<br>`Modify` [`src/hullguard/__init__.py`](../../src/hullguard/__init__.py)<br>`Modify` [`pyproject.toml`](../../pyproject.toml)<br>`Create` [`tests/test_orca_plugin.py`](../../tests/test_orca_plugin.py) | `pytest -q tests/ && python -m build --wheel` |
+| **Slice 6: OrcaSlicer Plugin Adapter & Wheel Packaging** | Implement `@orca.plugin` `HullGuardPlugin(orca.base)` and `HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase)` (`get_name`, `get_default_config`, `get_config`, `has_config_ui`, `get_config_ui`, `execute`), mockable `orca` host bridge tests, and final OrcaSlicer wheel metadata in `pyproject.toml`. | `Create` [`src/hullguard/orca_plugin.py`](../../src/hullguard/orca_plugin.py)<br>`Modify` [`src/hullguard/__init__.py`](../../src/hullguard/__init__.py)<br>`Modify` [`pyproject.toml`](../../pyproject.toml)<br>`Create` [`tests/test_orca_plugin.py`](../../tests/test_orca_plugin.py) | `pytest -q tests/ && python -m build --wheel` |
 
 ---
 

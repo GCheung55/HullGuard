@@ -115,6 +115,7 @@ def test_headless_isolation_without_orca() -> None:
     core_modules = [
         "hullguard.models",
         "hullguard.config",
+        "hullguard.config_ui",
         "hullguard.parser",
         "hullguard.analyzer",
         "hullguard.solver",
@@ -147,6 +148,11 @@ def test_plugin_registration_and_top_level_exports(
     assert defaults["enabled"] is True
     assert "enable_flow_attenuation" not in defaults
     assert defaults["m82_resync_mode"] == "local_g92"
+
+    assert cap.has_config_ui() is True
+    ui_html = cap.get_config_ui()
+    assert isinstance(ui_html, str)
+    assert "hullguard-schema" in ui_html
 
 
 def test_non_target_step_is_noop(mock_orca: types.SimpleNamespace, tmp_path: Path) -> None:
