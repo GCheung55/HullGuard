@@ -6,8 +6,11 @@ build-backend = "hatchling.build"
 name = "hullguard"
 version = "0.0.3"
 description = "OrcaSlicer G-code post-processing plugin and CLI mitigating the FDM Benchy hull line."
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = []
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 authors = [{ name = "Garrick Cheung" }]
 keywords = ["orcaslicer", "3d-printing", "gcode", "benchy", "plugin"]
 
@@ -20,6 +23,8 @@ hullguard = "hullguard.cli:main"
 
 [project.urls]
 Repository = "https://github.com/GCheung55/HullGuard"
+Issues = "https://github.com/GCheung55/HullGuard/issues"
+Changelog = "https://github.com/GCheung55/HullGuard/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hullguard"]

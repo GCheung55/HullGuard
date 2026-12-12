@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new capability or improvement for HullGuard
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Describe the printing, slicing, or workflow problem you want solved.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you expect HullGuard to behave.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or slicer settings considered
+      description: Note any OrcaSlicer settings or companion plugins you already tried.
