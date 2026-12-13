@@ -182,7 +182,8 @@ OrcaSlicer's WebView host injects `<style id="orca-host-theme-vars">` setting `-
 ### Brand Icon
 
 - **Master Vector Source:** [`docs/images/hullguard-icon.svg`](../images/hullguard-icon.svg) (`viewBox="64 64 896 896"`, clean 6-path inlineable SVG with zero scripts or external URLs).
-- **OrcaCloud Hub Thumbnail:** [`docs/images/hullguard-icon-512.png`](../images/hullguard-icon-512.png) (`512×512` transparent RGBA PNG, `< 2 MB`, also displayed by OrcaSlicer's `PluginsDialog` via `thumbnail_url`).
+- **OrcaCloud Hub Thumbnail (`320×320`):** [`docs/images/hullguard-icon-320.png`](../images/hullguard-icon-320.png) (`320×320` transparent RGBA PNG, `< 2 MB`, matching OrcaCloud's exact stored icon size and displayed by OrcaSlicer's `PluginsDialog` via `thumbnail_url`).
+- **High-Resolution Raster Export (`512×512`):** [`docs/images/hullguard-icon-512.png`](../images/hullguard-icon-512.png) (`512×512` transparent RGBA PNG, `< 2 MB`, for high-DPI surfaces).
 - **Light Mode Mark Colors:** `#00887a` (upper shield + Benchy silhouette) and `#115a56` (lower layer wave bands).
 - **Dark Mode Mark Colors:** `#00bba7` (upper shield + Benchy silhouette) and `#0d7a72` (lower layer wave bands).
 
