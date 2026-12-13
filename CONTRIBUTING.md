@@ -49,6 +49,8 @@ Bump the package semver across `pyproject.toml` and `src/hullguard/__init__.py` 
 .venv/bin/python scripts/dev.py bump 0.0.4
 ```
 
+For the full build, tagging, and publishing runbook, see [RELEASE.md](RELEASE.md).
+
 Preview the offline custom HTML Config UI locally in your browser (supports `--config`, `--scope`, `--read-only`, `--has-preset-override`, `--theme`):
 
 ```bash
