@@ -489,3 +489,46 @@ def test_m82_resync_select_custom_styling_and_interaction(page, tmp_path: Path) 
     page.evaluate("() => window.__selectTestHost.setReadOnly(true)")
     assert sel.is_disabled()
     assert chevron.evaluate("el => getComputedStyle(el).opacity") == "0.45"
+
+
+def test_header_brand_icon_renders_in_light_and_dark_themes(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    page.add_init_script(
+        """
+        (function () {
+          var themeCb = null;
+          window.orca = {
+            getContext: function () { return { scope: "global", readOnly: false, hasPresetOverride: false }; },
+            getConfig: function () { return {}; },
+            saveConfig: function () {},
+            restoreDefaults: function () {},
+            onConfig: function (cb) { cb({}); },
+            onTheme: function (cb) { themeCb = cb; }
+          };
+          window.__iconTestHost = {
+            setTheme: function (t) { if (themeCb) themeCb(t); }
+          };
+        })();
+        """
+    )
+    ui_file = tmp_path / "ui_icon.html"
+    ui_file.write_text(render_config_ui(), encoding="utf-8")
+    page.goto(ui_file.as_uri())
+
+    icon = page.locator(".hg-header-brand .hg-brand-icon")
+    assert icon.is_visible()
+    box = icon.bounding_box()
+    assert box is not None
+    assert box["width"] >= 30 and box["height"] >= 30
+
+    paths = icon.locator("path")
+    assert paths.count() == 6
+
+    # Verify Light theme fills
+    page.evaluate('() => window.__iconTestHost.setTheme("light")')
+    assert paths.nth(0).evaluate("el => getComputedStyle(el).fill") == "rgb(0, 136, 122)"
+    assert paths.nth(2).evaluate("el => getComputedStyle(el).fill") == "rgb(17, 90, 86)"
+
+    # Verify Dark theme fills
+    page.evaluate('() => window.__iconTestHost.setTheme("dark")')
+    assert paths.nth(0).evaluate("el => getComputedStyle(el).fill") == "rgb(0, 187, 167)"
+    assert paths.nth(2).evaluate("el => getComputedStyle(el).fill") == "rgb(13, 122, 114)"

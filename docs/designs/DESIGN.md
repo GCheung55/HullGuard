@@ -179,6 +179,13 @@ OrcaSlicer's WebView host injects `<style id="orca-host-theme-vars">` setting `-
 | `--ring`, `--sidebar-ring` | `#79716b` | `oklch(0.553 0.013 58.071)` | Dark keyboard focus indicator |
 | `--chart-1`..`--chart-5` | `#ffd230`, `#fe9a00`, `#e17100`, `#bb4d00`, `#973c00` | Unchanged OKLCH amber ramp | Use `#ffd230` (`--chart-1`) text / `#fe9a00` (`--chart-2`) border over `rgba(254, 154, 0, 0.12)` dark surface tint |
 
+### Brand Icon
+
+- **Master Vector Source:** [`docs/images/hullguard-icon.svg`](../images/hullguard-icon.svg) (`viewBox="64 64 896 896"`, clean 6-path inlineable SVG with zero scripts or external URLs).
+- **OrcaCloud Hub Thumbnail:** [`docs/images/hullguard-icon-512.png`](../images/hullguard-icon-512.png) (`512×512` transparent RGBA PNG, `< 2 MB`, also displayed by OrcaSlicer's `PluginsDialog` via `thumbnail_url`).
+- **Light Mode Mark Colors:** `#00887a` (upper shield + Benchy silhouette) and `#115a56` (lower layer wave bands).
+- **Dark Mode Mark Colors:** `#00bba7` (upper shield + Benchy silhouette) and `#0d7a72` (lower layer wave bands).
+
 ---
 
 ## 3. Typography Rules

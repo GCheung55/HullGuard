@@ -1,4 +1,7 @@
-# HullGuard
+<h1>
+  <img src="docs/images/hullguard-icon.svg" alt="HullGuard" width="38" height="38" align="absmiddle" />
+  HullGuard
+</h1>
 
 An OrcaSlicer (`2.5.0-dev+`) G-code post-processing plugin and standalone CLI that reduces the Benchy hull line by attenuating internal solid-infill flow on sparse-to-solid transition layers.
 
