@@ -58,6 +58,9 @@
       --hg-slider-border: #a6a09b;
       --hg-brand-upper: #00887a;
       --hg-brand-lower: #115a56;
+      --hg-default-badge-bg: #f0fdf4;
+      --hg-default-badge-border: #bbf7d0;
+      --hg-default-badge-fg: #166534;
     }
 
     html[data-orca-theme="light"] {
@@ -101,6 +104,9 @@
       --hg-slider-border: #79716b;
       --hg-brand-upper: #00bba7;
       --hg-brand-lower: #0d7a72;
+      --hg-default-badge-bg: #166534;
+      --hg-default-badge-border: #15803d;
+      --hg-default-badge-fg: #f0fdf4;
     }
 
     @media (prefers-color-scheme: dark) {
@@ -141,6 +147,9 @@
         --hg-slider-border: #79716b;
         --hg-brand-upper: #00bba7;
         --hg-brand-lower: #0d7a72;
+        --hg-default-badge-bg: #166534;
+        --hg-default-badge-border: #15803d;
+        --hg-default-badge-fg: #f0fdf4;
       }
     }
 
@@ -363,6 +372,23 @@
       border: 1px solid var(--hg-border);
       background-color: var(--hg-surface-container);
       color: var(--hg-muted);
+    }
+
+    .hg-default-badge {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--hg-mono);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 16px;
+      padding: 1px 6px;
+      border-radius: var(--hg-radius);
+      border: 1px solid var(--hg-default-badge-border);
+      background-color: var(--hg-default-badge-bg);
+      color: var(--hg-default-badge-fg);
+      font-variant-numeric: tabular-nums;
+      max-width: 100%;
+      white-space: normal;
     }
 
     /* Cards & Accordions */
@@ -1204,6 +1230,27 @@
         return String(val);
       }
 
+      function formatDefaultValue(field) {
+        if (field.kind === "bool") {
+          return field.default ? "true" : "false";
+        }
+        if (field.kind === "int") {
+          return String(field.default);
+        }
+        if (field.kind === "float") {
+          if (field.name === "solid_flow_mult") {
+            return Number(field.default).toFixed(2);
+          }
+          return Number.isInteger(field.default)
+            ? Number(field.default).toFixed(1)
+            : String(field.default);
+        }
+        if (field.kind === "str_list") {
+          return Array.isArray(field.default) ? field.default.join(", ") : String(field.default);
+        }
+        return String(field.default);
+      }
+
       function validateFieldValue(field, rawVal) {
         if (loadedErrors[field.name]) {
           return loadedErrors[field.name];
@@ -1355,8 +1402,13 @@
         var codeEl = document.createElement("code");
         codeEl.className = "hg-code";
         codeEl.textContent = field.name;
+        var defaultBadge = document.createElement("span");
+        defaultBadge.className = "hg-default-badge";
+        defaultBadge.setAttribute("data-default-for", field.name);
+        defaultBadge.textContent = "default: " + formatDefaultValue(field);
         labelRow.appendChild(labelEl);
         labelRow.appendChild(codeEl);
+        labelRow.appendChild(defaultBadge);
 
         var descEl = document.createElement("p");
         descEl.id = descId;

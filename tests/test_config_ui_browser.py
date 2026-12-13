@@ -532,3 +532,100 @@ def test_header_brand_icon_renders_in_light_and_dark_themes(page, tmp_path: Path
     page.evaluate('() => window.__iconTestHost.setTheme("dark")')
     assert paths.nth(0).evaluate("el => getComputedStyle(el).fill") == "rgb(0, 187, 167)"
     assert paths.nth(2).evaluate("el => getComputedStyle(el).fill") == "rgb(13, 122, 114)"
+
+
+def _format_expected_default(key: str, value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if key == "solid_flow_mult":
+            return f"{value:.2f}"
+        return f"{value:.1f}" if value.is_integer() else str(value)
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(item) for item in value)
+    return str(value)
+
+
+def test_default_value_badges_render_uniformly_in_light_and_dark_themes(
+    page, browser, tmp_path: Path  # type: ignore[no-untyped-def]
+) -> None:
+    page.add_init_script(
+        """
+        (function () {
+          var themeCb = null;
+          window.orca = {
+            getContext: function () { return { scope: "global", readOnly: false, hasPresetOverride: false }; },
+            getConfig: function () { return {}; },
+            saveConfig: function () {},
+            restoreDefaults: function () {},
+            onConfig: function (cb) { cb({}); },
+            onTheme: function (cb) { themeCb = cb; }
+          };
+          window.__badgeTestHost = {
+            setTheme: function (t) { if (themeCb) themeCb(t); }
+          };
+        })();
+        """
+    )
+    ui_file = tmp_path / "ui_default_badges.html"
+    ui_html = render_config_ui()
+    ui_file.write_text(ui_html, encoding="utf-8")
+    page.goto(ui_file.as_uri())
+
+    page.locator("#advanced-details > summary").click()
+    page.locator('.hg-default-badge[data-default-for="min_solid_e_mm"]').wait_for(state="visible")
+
+    defaults = HullGuardConfig().to_dict()
+    badges = page.locator(".hg-default-badge")
+    assert badges.count() == len(defaults) == 13
+
+    for key, val in defaults.items():
+        badge = page.locator(f'.hg-default-badge[data-default-for="{key}"]')
+        assert badge.count() == 1
+        assert badge.is_visible()
+        assert badge.text_content() == f"default: {_format_expected_default(key, val)}"
+        sibling_info = badge.evaluate(
+            """el => {
+                const prev = el.previousElementSibling;
+                const row = el.closest('.hg-label-row');
+                return {
+                    hasLabelRow: Boolean(row),
+                    prevTag: prev ? prev.tagName : null,
+                    prevClass: prev ? prev.className : null,
+                    prevText: prev ? prev.textContent : null
+                };
+            }"""
+        )
+        assert sibling_info["hasLabelRow"] is True
+        assert sibling_info["prevTag"] == "CODE"
+        assert "hg-code" in (sibling_info["prevClass"] or "")
+        assert sibling_info["prevText"] == key
+
+    style_script = (
+        "els => els.map(el => { const s = getComputedStyle(el); "
+        "return [s.backgroundColor, s.borderTopColor, s.color]; })"
+    )
+
+    page.evaluate('() => window.__badgeTestHost.setTheme("light")')
+    light_styles = [tuple(item) for item in badges.evaluate_all(style_script)]
+    assert set(light_styles) == {("rgb(240, 253, 244)", "rgb(187, 247, 208)", "rgb(22, 101, 52)")}
+
+    page.evaluate('() => window.__badgeTestHost.setTheme("dark")')
+    dark_styles = [tuple(item) for item in badges.evaluate_all(style_script)]
+    assert set(dark_styles) == {("rgb(22, 101, 52)", "rgb(21, 128, 61)", "rgb(240, 253, 244)")}
+
+    # Verify standalone @media (prefers-color-scheme: dark) fallback without window.orca
+    dark_ctx = browser.new_context(color_scheme="dark")
+    try:
+        dark_pg = dark_ctx.new_page()
+        dark_pg.goto(ui_file.as_uri())
+        dark_pg.locator("#advanced-details > summary").click()
+        dark_pg.locator('.hg-default-badge[data-default-for="min_solid_e_mm"]').wait_for(state="visible")
+        fallback_badges = dark_pg.locator(".hg-default-badge")
+        assert fallback_badges.count() == 13
+        fallback_styles = [tuple(item) for item in fallback_badges.evaluate_all(style_script)]
+        assert set(fallback_styles) == {("rgb(22, 101, 52)", "rgb(21, 128, 61)", "rgb(240, 253, 244)")}
+    finally:
+        dark_ctx.close()

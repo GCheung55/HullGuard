@@ -154,6 +154,7 @@ The `--chart-1` through `--chart-5` warm amber-to-copper scale from `globals.css
 | **Burnished Copper** | `#e17100` | `--chart-3` (`oklch(0.666 0.179 58.318)`) | Left accent border (`3px solid`) on **Expert / Caution** feature-type container (`target_solid_types`, `excluded_surface_types`) |
 | **Rust Ochre Ink** | `#bb4d00` | `--chart-4` (`oklch(0.555 0.163 48.998)`) | Caution headline text and badge label (`"EXPERT / CAUTION"`) inside light mode |
 | **Deep Umber Sienna** | `#973c00` | `--chart-5` (`oklch(0.473 0.137 46.201)`) | High-contrast body copy inside light-mode amber caution notices |
+| **Mint Leaf Wash** | `#f0fdf4` | Tailwind `bg-green-50` (with `#bbf7d0` `border-green-200` / `#166534` `text-green-800` ink) | Uniform `default: <value>` badge background across all 13 fields in light mode |
 
 ### Dark Mode Palette & OrcaSlicer Host Bridge Mapping
 
@@ -178,6 +179,7 @@ OrcaSlicer's WebView host injects `<style id="orca-host-theme-vars">` setting `-
 | `--input` | `rgba(255,255,255,0.15)` | `oklch(1 0 0 / 15%)` | Crisp input stroke (`#302f2e` over `--background`, `#3e3c3a` over `--card`) |
 | `--ring`, `--sidebar-ring` | `#79716b` | `oklch(0.553 0.013 58.071)` | Dark keyboard focus indicator |
 | `--chart-1`..`--chart-5` | `#ffd230`, `#fe9a00`, `#e17100`, `#bb4d00`, `#973c00` | Unchanged OKLCH amber ramp | Use `#ffd230` (`--chart-1`) text / `#fe9a00` (`--chart-2`) border over `rgba(254, 154, 0, 0.12)` dark surface tint |
+| `--hg-default-badge-*` | `#166534` (`dark:bg-green-800`) | `#15803d` (`dark:border-green-700`) / `#f0fdf4` (`dark:text-green-50`) | Uniform dark-mode surface, border, and ink for all `default: <value>` field badges |
 
 ### Brand Icon
 
@@ -253,6 +255,7 @@ Every visual primitive follows the CSS `--radius: 0.45rem` (`7.2px`) token hiera
 - **Flow Multiplier Hybrid Control (`solid_flow_mult`):** Pairs a standard `shadcn/ui` `<Slider>` (`rounded-full` track with `--primary` fill and circular `#ffffff` / `--primary`-bordered thumb, `step="0.01"`, `min="0.75"`, `max="1.00"`) with a fixed-width (`88px`) `type="text" inputmode="decimal"` numeric box and a live muted badge showing `% relief` (e.g., `0.85` → `"-15% flow"`). Text entry avoids snapping valid 3-decimal values like `0.875` and rejects empty/non-finite strings.
 - **Numeric Rows (`propagate_layers`, *Detection Thresholds*):** Both `propagate_layers` and the 3 *Detection Thresholds* (`min_solid_e_mm`, `solid_jump_ratio`, `min_prev_sparse_e_mm`) render as stacked two-column rows matching the same layout pattern: human-readable field name + inline monospace field key badge + plain-English description (including inclusive range hint) on the left, paired with a compact right-aligned monospace numeric input (`w-24`, `text-right`) on the right.
 - **Enum Select (`m82_resync_mode`):** Subtly rounded `<select>` (`border-radius: 0.325rem`) aligned to the right of its label/key/description row, displaying human-readable options (`"Local G92 resync (default)"`, `"Propagate E offset"`).
+- **Field Default Value Badges (`default: <value>`):** Rendered inline immediately beside each monospace field key badge inside `.hg-label-row` across all 13 fields using uniform colors across every field (`bg-green-50` / `#f0fdf4` fill, `#bbf7d0` border, `#166534` ink in light mode; `dark:bg-green-800` / `#166534` fill, `#15803d` border, `#f0fdf4` ink in dark mode), `--radius: 0.45rem` rounding, tabular monospace typography, and `.textContent`-only dynamic formatting from `field.default`.
 
 ### Domain-Specific Component: Expert / Caution Feature-Type Lists
 
