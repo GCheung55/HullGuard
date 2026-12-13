@@ -197,6 +197,7 @@ hullguard --inspect --in benchy.gcode --3mf project.3mf --all-layers
 - [Initial Design Specification](docs/designs/initial-spec.md)
 - [Custom HTML Config UI Design Spec](docs/designs/custom-config-ui.md)
 - [Config UI Design Tokens (`DESIGN.md`)](docs/designs/DESIGN.md)
+- [Release Process](RELEASE.md)
 - [Changelog](CHANGELOG.md)
 
 ## Contributing
