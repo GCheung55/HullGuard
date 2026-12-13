@@ -156,6 +156,7 @@
                 Enable HullGuard
               </label>
               <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">enabled</code>
+              <span data-component-id="badge-default-enabled" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: true</span>
             </div>
             <p id="desc-enabled" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
               Master switch to activate or bypass HullGuard flow attenuation during slicing.
@@ -187,6 +188,7 @@
                 Solid Infill Flow Multiplier
               </label>
               <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">solid_flow_mult</code>
+              <span data-component-id="badge-default-solid_flow_mult" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: 0.90</span>
             </div>
             <p id="desc-solid-flow-mult" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
               Multiplies extrusion flow on transition solid-infill layers (0.75–1.00). Lower values relieve outward hull bulge.
@@ -240,6 +242,7 @@
                 Propagate Layers
               </label>
               <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">propagate_layers</code>
+              <span data-component-id="badge-default-propagate_layers" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: 2</span>
             </div>
             <p id="desc-propagate-layers" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-balance">
               Additional layers above each sparse-to-solid transition to continue attenuating flow (0–10).
@@ -314,6 +317,7 @@
                     Attenuate transition bridges
                   </label>
                   <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">attenuate_transition_bridges</code>
+                  <span data-component-id="badge-default-attenuate_transition_bridges" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: true</span>
                 </div>
                 <p id="desc-transition-bridges" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
                   Apply flow attenuation to internal bridge layers that directly cap sparse infill.
@@ -345,6 +349,7 @@
                     Preserve top-surface backing layer
                   </label>
                   <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">preserve_top_backing_layer</code>
+                  <span data-component-id="badge-default-preserve_top_backing_layer" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: true</span>
                 </div>
                 <p id="desc-preserve-top" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
                   Keep full extrusion flow on the solid layer immediately supporting visible top surfaces.
@@ -376,6 +381,7 @@
                     Graduated flow decay
                   </label>
                   <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">enable_graduated_flow_decay</code>
+                  <span data-component-id="badge-default-enable_graduated_flow_decay" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: true</span>
                 </div>
                 <p id="desc-graduated-decay" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
                   Step flow multiplier linearly back toward 1.00 across propagated layers above the transition.
@@ -407,6 +413,7 @@
                     M82 Resync Mode
                   </label>
                   <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">m82_resync_mode</code>
+                  <span data-component-id="badge-default-m82_resync_mode" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: local_g92</span>
                 </div>
                 <p data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
                   Controls how absolute extruder E-positions are resynchronized after attenuated moves.
@@ -443,6 +450,7 @@
                     Minimum Solid Extrusion
                   </label>
                   <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">min_solid_e_mm</code>
+                  <span data-component-id="badge-default-min_solid_e_mm" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: 15.0</span>
                 </div>
                 <p id="desc-min-solid-e" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
                   Minimum solid-infill filament extruded on a layer (mm) before it qualifies as a transition layer (&gt;= 0.0).
@@ -472,6 +480,7 @@
                     Solid Jump Ratio
                   </label>
                   <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">solid_jump_ratio</code>
+                  <span data-component-id="badge-default-solid_jump_ratio" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: 2.5</span>
                 </div>
                 <p id="desc-solid-jump-ratio" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
                   Minimum ratio of current-layer to previous-layer solid extrusion required to trigger transition detection (&gt;= 1.0).
@@ -497,6 +506,7 @@
                     Minimum Previous Sparse Extrusion
                   </label>
                   <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">min_prev_sparse_e_mm</code>
+                  <span data-component-id="badge-default-min_prev_sparse_e_mm" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: 0.5</span>
                 </div>
                 <p id="desc-min-prev-sparse-e" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
                   Minimum sparse-infill extrusion on the preceding layer (mm) confirming a sparse-to-solid transition (&gt;= 0.0).
@@ -529,6 +539,7 @@
                   Emit debug G-code comments
                 </label>
                 <code class="font-mono text-badge-label text-on-surface-variant bg-surface-container px-xs border border-outline-variant rounded-md">emit_debug_comments</code>
+                <span data-component-id="badge-default-emit_debug_comments" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: false</span>
               </div>
               <p id="desc-debug-comments" data-design-text-token="body-description" class="font-body text-body-description text-on-surface-variant text-pretty">
                 Write per-layer HullGuard flow multiplier and resync markers into the exported G-code.
@@ -583,6 +594,7 @@
                     Target solid feature types
                   </label>
                   <code class="font-mono text-badge-label text-on-surface-variant bg-surface px-xs border border-outline-variant rounded-md">target_solid_types</code>
+                  <span data-component-id="badge-default-target_solid_types" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: Internal solid infill</span>
                 </div>
                 <textarea
                   id="textarea-target-solid"
@@ -603,6 +615,7 @@ Top surface</textarea>
                     Excluded surface feature types
                   </label>
                   <code class="font-mono text-badge-label text-on-surface-variant bg-surface px-xs border border-outline-variant rounded-md">excluded_surface_types</code>
+                  <span data-component-id="badge-default-excluded_surface_types" data-component-type="badge" data-component-variant="default-value" data-design-text-token="badge-label" class="inline-flex items-center px-1.5 py-px border border-green-200 dark:border-green-700 bg-green-50 dark:bg-green-800 text-green-800 dark:text-green-50 font-mono text-badge-label leading-4 tabular-nums rounded-lg">default: Top surface, Bottom surface</span>
                 </div>
                 <textarea
                   id="textarea-excluded-surface"
