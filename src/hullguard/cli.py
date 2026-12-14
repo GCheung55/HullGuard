@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from hullguard._version import __version__
 from hullguard.config import HullGuardConfig, migrate_config
 from hullguard.inspector import format_inspection_report, inspect_gcode_file
 from hullguard.models import PipelineStatus
@@ -16,10 +17,16 @@ from hullguard.pipeline import process_gcode_file
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the CLI argument parser for `python -m hullguard.cli`."""
+    """Build the CLI argument parser for `hullguard`."""
     parser = argparse.ArgumentParser(
-        prog="hullguard.cli",
+        prog="hullguard",
         description="Post-process OrcaSlicer G-code to mitigate the Benchy hull line.",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
         "gcode_path",
