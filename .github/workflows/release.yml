@@ -46,39 +46,7 @@ jobs:
         run: uv build --wheel
 
       - name: Verify built wheel installs cleanly without orca
-        run: |
-          uv run --no-sync python - <<'PY'
-          import hashlib, pathlib, subprocess, sys, tempfile
-
-          repo = pathlib.Path(".").resolve()
-          wheels = sorted((repo / "dist").glob("hullguard-*-py3-none-any.whl"))
-          assert wheels, "No wheel found in dist/"
-          wheel = wheels[-1]
-
-          with tempfile.TemporaryDirectory() as td:
-              venv_dir = pathlib.Path(td) / "venv"
-              subprocess.run(["uv", "venv", str(venv_dir), "--python", sys.executable], check=True)
-              vpy = venv_dir / "bin" / "python"
-              subprocess.run(
-                  ["uv", "pip", "install", "--python", str(vpy), "--no-deps", "--offline", str(wheel)],
-                  check=True,
-              )
-              subprocess.run(
-                  [
-                      str(vpy),
-                      "-c",
-                      "import hullguard; print(hullguard.__version__); assert 'hullguard-schema' in hullguard.render_config_ui()",
-                  ],
-                  cwd=td,
-                  check=True,
-              )
-
-          digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
-          (repo / "dist" / "SHA256SUMS.txt").write_text(
-              f"{digest}  {wheel.name}\n",
-              encoding="utf-8",
-          )
-          PY
+        run: uv run --no-sync python scripts/dev.py verify-wheel --write-sha256
 
       - name: Create GitHub Release
         env:

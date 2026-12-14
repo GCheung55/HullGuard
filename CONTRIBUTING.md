@@ -37,13 +37,20 @@ Run the read-only inspector on the test fixture:
 .venv/bin/python -m hullguard.cli --inspect tests/fixtures/benchy_klipper.gcode
 ```
 
-Build the pure-Python wheel into `dist/`:
+Build and verify the pure-Python wheel into `dist/` (pass `--verify` to test-install the wheel offline without `orca`, or run `scripts/dev.py verify-wheel` separately):
 
 ```bash
-.venv/bin/python scripts/dev.py build
+.venv/bin/python scripts/dev.py build --verify
+.venv/bin/python scripts/dev.py verify-wheel
 ```
 
-Bump the package semver in `src/hullguard/_version.py` (used dynamically by `pyproject.toml` and `hullguard.__version__`):
+Validate relative documentation links, image assets, and `docs/orca-cloud.md` constraints:
+
+```bash
+.venv/bin/python scripts/dev.py check-docs
+```
+
+Bump the package semver across `src/hullguard/_version.py`, `README.md`, `SECURITY.md`, and `uv.lock` (pass `--no-lock` to skip `uv lock --offline`):
 
 ```bash
 .venv/bin/python scripts/dev.py bump 0.0.4
@@ -72,7 +79,7 @@ python3 scripts/preview_config_ui.py --config '{"solid_flow_mult": 0.85, "propag
 
 1. Create a feature branch or worktree from up-to-date `main`.
 2. Add or update unit tests in [`tests/`](tests/) alongside code changes.
-3. Confirm `.venv/bin/python scripts/dev.py test` passes with zero failures (or open a draft PR if you want early feedback while iterating).
+3. Confirm `.venv/bin/python scripts/dev.py test` and `.venv/bin/python scripts/dev.py check-docs` pass with zero failures (or open a draft PR if you want early feedback while iterating).
 4. Reference the related GitHub issue (`Closes #<number>`) in the PR description.
 5. Check that GitHub Actions (`test-and-build` across `ubuntu-latest`, `macos-latest`, `windows-latest` on Python `3.12`/`3.13`/`3.14`, plus `ui-browser-tests`) passes cleanly.
 

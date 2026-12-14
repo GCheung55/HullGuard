@@ -39,61 +39,14 @@ jobs:
       - name: Run CLI --inspect smoke test
         run: uv run --no-sync python -m hullguard.cli --inspect tests/fixtures/benchy_klipper.gcode --json
 
+      - name: Check documentation links
+        run: uv run --no-sync python scripts/dev.py check-docs
+
       - name: Build wheel
         run: uv build --wheel
 
       - name: Verify built wheel installs cleanly without orca
-        shell: bash
-        run: |
-          uv run --no-sync python - <<'PY'
-          import pathlib
-          import subprocess
-          import sys
-          import tempfile
-
-          repo = pathlib.Path(".").resolve()
-          wheels = sorted((repo / "dist").glob("hullguard-*-py3-none-any.whl"))
-          assert wheels, "No wheel found in dist/"
-          wheel = wheels[-1]
-          fixture = repo / "tests" / "fixtures" / "benchy_klipper.gcode"
-
-          with tempfile.TemporaryDirectory() as td:
-              venv_dir = pathlib.Path(td) / "venv"
-              subprocess.run(
-                  ["uv", "venv", str(venv_dir), "--python", sys.executable],
-                  check=True,
-              )
-              win_py = venv_dir / "Scripts" / "python.exe"
-              posix_py = venv_dir / "bin" / "python"
-              vpy = win_py if win_py.exists() else posix_py
-              subprocess.run(
-                  [
-                      "uv",
-                      "pip",
-                      "install",
-                      "--python",
-                      str(vpy),
-                      "--no-deps",
-                      "--offline",
-                      str(wheel),
-                  ],
-                  check=True,
-              )
-              subprocess.run(
-                  [
-                      str(vpy),
-                      "-c",
-                      "import hullguard; print(hullguard.__version__); assert 'hullguard-schema' in hullguard.render_config_ui()",
-                  ],
-                  cwd=td,
-                  check=True,
-              )
-              subprocess.run(
-                  [str(vpy), "-m", "hullguard.cli", "--inspect", str(fixture), "--json"],
-                  cwd=td,
-                  check=True,
-              )
-          PY
+        run: uv run --no-sync python scripts/dev.py verify-wheel
 
   ui-browser-tests:
     name: UI Browser Tests (Playwright Chromium)
