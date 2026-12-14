@@ -28,7 +28,7 @@ For releases that change UI layout or OrcaSlicer integration, run an optional ma
 HullGuard uses [Semantic Versioning 2.0.0](https://semver.org/) (`MAJOR.MINOR.PATCH`) and tracks user-facing changes in [CHANGELOG.md](CHANGELOG.md).
 
 1. Pick the next `X.Y.Z` version (`MAJOR` for breaking changes, `MINOR` for backward-compatible features, `PATCH` for bug fixes).
-2. Update [`pyproject.toml`](pyproject.toml) and [`src/hullguard/__init__.py`](src/hullguard/__init__.py) atomically:
+2. Update [`src/hullguard/_version.py`](src/hullguard/_version.py):
 
    ```bash
    .venv/bin/python scripts/dev.py bump X.Y.Z
@@ -62,7 +62,7 @@ git push origin vX.Y.Z
 
 The `Release Wheel` workflow performs these steps on `ubuntu-latest` with Python 3.12:
 
-1. Verifies the pushed tag matches `v<version>` from [`pyproject.toml`](pyproject.toml) (fails immediately on mismatch).
+1. Verifies the pushed tag matches `v<version>` from [`src/hullguard/_version.py`](src/hullguard/_version.py) (fails immediately on mismatch).
 2. Runs `uv run --no-sync python scripts/dev.py test`.
 3. Builds the universal wheel with `uv build --wheel` (`dist/hullguard-X.Y.Z-py3-none-any.whl`).
 4. Installs the built wheel `--no-deps --offline` into a clean temporary virtual environment without `orca`, verifying `hullguard.__version__` and `'hullguard-schema' in hullguard.render_config_ui()`.

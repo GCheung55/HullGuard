@@ -25,17 +25,17 @@ jobs:
         run: uv python install 3.12
 
       - name: Install project and dev dependencies
-        run: uv sync --extra dev --python 3.12
+        run: uv sync --group dev --python 3.12
 
       - name: Verify tag matches package version
         run: |
           uv run --no-sync python - <<'PY'
-          import os, pathlib, tomllib
+          import os
+          from hullguard._version import __version__ as version
 
           tag = os.environ["GITHUB_REF_NAME"]
-          version = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
           expected_tag = f"v{version}"
-          assert tag == expected_tag, f"Tag {tag!r} does not match pyproject.toml version {expected_tag!r}"
+          assert tag == expected_tag, f"Tag {tag!r} does not match hullguard._version.__version__ {expected_tag!r}"
           print(f"Verified release tag {tag}")
           PY
 

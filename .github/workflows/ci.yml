@@ -28,7 +28,7 @@ jobs:
         run: uv python install ${{ matrix.python-version }}
 
       - name: Install project and dev dependencies
-        run: uv sync --extra dev --python ${{ matrix.python-version }}
+        run: uv sync --group dev --python ${{ matrix.python-version }}
 
       - name: Run test suite and CLI idempotency smoke test
         run: uv run --no-sync python scripts/dev.py test
@@ -109,7 +109,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install project, dev, and UI test dependencies
-        run: uv sync --extra dev --extra ui --python 3.12
+        run: uv sync --group dev --group ui --python 3.12
 
       - name: Cache Playwright Chromium browser
         uses: actions/cache@v6

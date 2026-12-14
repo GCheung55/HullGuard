@@ -5,12 +5,14 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import re
 import tomllib
 from pathlib import Path
 
 import pytest
 
 import hullguard
+import hullguard._version
 from hullguard import (
     ExtrusionMode,
     HullGuardConfig,
@@ -26,10 +28,15 @@ from hullguard.config import DEPRECATED_CONFIG_KEYS, config_validation_metadata
 
 def test_version_and_exports() -> None:
     pyproject_path = Path(__file__).resolve().parent.parent / "pyproject.toml"
-    pyproject_version = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))[
-        "project"
-    ]["version"]
-    assert hullguard.__version__ == pyproject_version
+    pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    project = pyproject["project"]
+    assert "version" not in project
+    assert "version" in project["dynamic"]
+    assert pyproject["tool"]["hatch"]["version"]["path"] == "src/hullguard/_version.py"
+    assert "optional-dependencies" not in project
+    assert {"dev", "ui"} <= set(pyproject["dependency-groups"])
+    assert hullguard.__version__ == hullguard._version.__version__
+    assert re.fullmatch(r"\d+\.\d+\.\d+", hullguard.__version__)
     assert ExtrusionMode.ABSOLUTE.value == "M82"
     assert ExtrusionMode.RELATIVE.value == "M83"
     assert PipelineStatus.APPLIED.value == "applied"

@@ -94,10 +94,9 @@ wheels = [
 
 [[package]]
 name = "hullguard"
-version = "0.0.4"
 source = { editable = "." }
 
-[package.optional-dependencies]
+[package.dev-dependencies]
 dev = [
     { name = "build" },
     { name = "pytest" },
@@ -107,12 +106,13 @@ ui = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "build", marker = "extra == 'dev'", specifier = ">=1.2" },
-    { name = "playwright", marker = "extra == 'ui'", specifier = ">=1.50" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "build", specifier = ">=1.2" },
+    { name = "pytest", specifier = ">=8.0" },
 ]
-provides-extras = ["dev", "ui"]
+ui = [{ name = "playwright", specifier = ">=1.50" }]
 
 [[package]]
 name = "iniconfig"

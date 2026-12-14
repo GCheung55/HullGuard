@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import functools
 import json
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
 from hullguard.config import config_validation_metadata
 
-_TEMPLATE_PATH = Path(__file__).resolve().parent / "assets" / "config_ui.html"
 _SCHEMA_PLACEHOLDER = "__HULLGUARD_SCHEMA_JSON__"
+
+
+@functools.lru_cache(maxsize=1)
+def _read_bundled_template() -> str:
+    return (
+        resources.files("hullguard")
+        .joinpath("assets/config_ui.html")
+        .read_text(encoding="utf-8")
+    )
 
 _EXPERT_TYPE_CAUTION = (
     "Only modify these OrcaSlicer ;TYPE: / ; FEATURE: names if you inspect your G-code "
@@ -217,11 +227,15 @@ def _escape_json_for_script(raw_json: str) -> str:
 
 def render_config_ui(*, template_path: Path | None = None) -> str:
     """Render the self-contained HTML configuration page with embedded UI schema."""
-    asset_path = template_path if template_path is not None else _TEMPLATE_PATH
-    template = asset_path.read_text(encoding="utf-8")
+    if template_path is None:
+        template_label = "hullguard/assets/config_ui.html"
+        template = _read_bundled_template()
+    else:
+        template_label = str(template_path)
+        template = template_path.read_text(encoding="utf-8")
     if _SCHEMA_PLACEHOLDER not in template:
         raise RuntimeError(
-            f"Config UI template {asset_path} missing placeholder {_SCHEMA_PLACEHOLDER}"
+            f"Config UI template {template_label} missing placeholder {_SCHEMA_PLACEHOLDER}"
         )
 
     schema_json = json.dumps(build_ui_schema(), ensure_ascii=True)
