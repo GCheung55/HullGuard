@@ -47,7 +47,7 @@ HullGuard uses [Semantic Versioning 2.0.0](https://semver.org/) (`MAJOR.MINOR.PA
 
 6. Commit the version bump and changelog changes via a PR or direct commit to `main`, and wait for [CI](.github/workflows/ci.yml) to turn green on `main`.
 
-## 3. Tag and Publish to GitHub Releases
+## 3. Tag and Publish to GitHub Releases & OrcaCloud
 
 [`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Wheel`) runs automatically when you push an annotated tag matching `v*`.
 
@@ -60,16 +60,22 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-The `Release Wheel` workflow performs these steps on `ubuntu-latest` with Python 3.12:
+The workflow runs two sequential jobs on `ubuntu-latest`:
 
-1. Verifies the pushed tag matches `v<version>` from [`pyproject.toml`](pyproject.toml) (fails immediately on mismatch).
-2. Runs `uv run --no-sync python scripts/dev.py test`.
-3. Builds the universal wheel with `uv build --wheel` (`dist/hullguard-X.Y.Z-py3-none-any.whl`).
-4. Installs the built wheel `--no-deps --offline` into a clean temporary virtual environment without `orca`, verifying `hullguard.__version__` and `'hullguard-schema' in hullguard.render_config_ui()`.
-5. Generates `dist/SHA256SUMS.txt`.
-6. Creates the GitHub Release via `gh release create` with the `.whl` file, `SHA256SUMS.txt`, and auto-generated release notes.
+1. **`build-and-release`:**
+   - Verifies the pushed tag matches `v<version>` from [`pyproject.toml`](pyproject.toml) (fails immediately on mismatch).
+   - Runs `uv run --no-sync python scripts/dev.py test`.
+   - Builds the universal wheel with `uv build --wheel` (`dist/hullguard-X.Y.Z-py3-none-any.whl`).
+   - Installs the built wheel `--no-deps --offline` into a clean temporary virtual environment without `orca`, verifying `hullguard.__version__` and `'hullguard-schema' in hullguard.render_config_ui()`.
+   - Generates `dist/SHA256SUMS.txt`.
+   - Creates the GitHub Release via `gh release create` with the `.whl` file, `SHA256SUMS.txt`, and auto-generated release notes.
+2. **`publish-orcacloud` (runs when `vars.ORCACLOUD_RELEASE_WORKFLOW_URL` is configured):**
+   - Requests a short-lived GitHub OIDC token (`id-token: write`, `audience=orcacloud`).
+   - Downloads `hullguard-*-py3-none-any.whl` and release notes from the newly created GitHub Release.
+   - Uploads the `.whl`, release changelog, and [`docs/orca-cloud.md`](docs/orca-cloud.md) (`description` + `description_path`) to `vars.ORCACLOUD_RELEASE_WORKFLOW_URL`.
+   - Logs only `{status, version, level}` on HTTP `201` (never printing the full `response.json` body).
 
-Monitor the workflow run in GitHub Actions until it succeeds.
+Monitor the workflow run in GitHub Actions until both jobs succeed.
 
 ## 4. Post-Release Verification and OrcaCloud Distribution
 
@@ -88,7 +94,8 @@ After the workflow finishes:
    Get-FileHash .\hullguard-X.Y.Z-py3-none-any.whl -Algorithm SHA256
    ```
 
-3. Publish or update the release on the **OrcaCloud Plugin Hub**. Automated OIDC trusted publishing is tracked in [Issue #21](https://github.com/GCheung55/HullGuard/issues/21); until that lands, publish/update the OrcaCloud listing manually after the GitHub Release is live.
+3. Verify the **`publish-orcacloud`** job output shows HTTP `201` (`{"status":"201","version":"X.Y.Z","level":...}`) and confirm the updated version, changelog, and description (synced from [`docs/orca-cloud.md`](docs/orca-cloud.md)) appear cleanly on the **OrcaCloud Plugin Hub**.
+4. Test installing or updating **HullGuard** directly from OrcaCloud inside OrcaSlicer `2.5.0-dev+` and confirm slicing and the Config UI open normally.
 
 ## 5. Rollback and Recovery
 

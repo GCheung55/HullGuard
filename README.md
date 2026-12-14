@@ -56,6 +56,14 @@ HullGuard reads sliced G-code in two streaming passes:
 
 ### OrcaSlicer Plugin
 
+#### Option 1: OrcaCloud Plugin Hub (Recommended)
+
+1. Open OrcaSlicer's **Plugins → Plugin Hub** (or browse [OrcaCloud](https://cloud.orcaslicer.com)) and subscribe to **HullGuard**.
+2. Refresh your subscribed plugins in OrcaSlicer's **Plugins** manager to install **HullGuard**.
+3. Enable HullGuard in your print profile under **Prepare → Process (Advanced) → Others → Slicing Pipeline Plugin → HullGuard**.
+
+#### Option 2: Manual `.whl` Install
+
 1. Download `hullguard-<version>-py3-none-any.whl` from the [Releases](https://github.com/GCheung55/HullGuard/releases) page, or build it locally with `python scripts/dev.py build`.
 2. Open OrcaSlicer's **Plugins** manager and install the `.whl` file.
 3. Enable HullGuard in your print profile under **Prepare → Process (Advanced) → Others → Slicing Pipeline Plugin → HullGuard**.
