@@ -5,13 +5,12 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-
 jobs:
   build-and-release:
     name: Build & Publish Wheel (${{ github.ref_name }})
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Check out repository
@@ -89,4 +88,5 @@ jobs:
             dist/*.whl \
             dist/SHA256SUMS.txt \
             --title "$GITHUB_REF_NAME" \
-            --generate-notes
+            --generate-notes \
+            --draft

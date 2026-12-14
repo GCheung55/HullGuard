@@ -47,9 +47,9 @@ HullGuard uses [Semantic Versioning 2.0.0](https://semver.org/) (`MAJOR.MINOR.PA
 
 6. Commit the version bump and changelog changes via a PR or direct commit to `main`, and wait for [CI](.github/workflows/ci.yml) to turn green on `main`.
 
-## 3. Tag and Publish to GitHub Releases
+## 3. Tag and Create Draft GitHub Release
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Wheel`) runs automatically when you push an annotated tag matching `v*`.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) (`Release Wheel`) runs automatically when you push an annotated tag matching `v*`. It builds and verifies the wheel, then creates a **Draft** GitHub Release (`--draft`) without publishing to OrcaCloud yet.
 
 Create and push the release tag from the release commit on `main`:
 
@@ -67,15 +67,15 @@ The `Release Wheel` workflow performs these steps on `ubuntu-latest` with Python
 3. Builds the universal wheel with `uv build --wheel` (`dist/hullguard-X.Y.Z-py3-none-any.whl`).
 4. Installs the built wheel `--no-deps --offline` into a clean temporary virtual environment without `orca`, verifying `hullguard.__version__` and `'hullguard-schema' in hullguard.render_config_ui()`.
 5. Generates `dist/SHA256SUMS.txt`.
-6. Creates the GitHub Release via `gh release create` with the `.whl` file, `SHA256SUMS.txt`, and auto-generated release notes.
+6. Creates a **Draft** GitHub Release via `gh release create --draft` with the `.whl` file, `SHA256SUMS.txt`, and auto-generated release notes.
 
-Monitor the workflow run in GitHub Actions until it succeeds.
+Monitor the workflow run in GitHub Actions until it finishes.
 
-## 4. Post-Release Verification and OrcaCloud Distribution
+## 4. Publish Release and Verify OrcaCloud Distribution
 
-After the workflow finishes:
+After the draft GitHub Release is created:
 
-1. Check the GitHub Release page for `vX.Y.Z` and confirm both `hullguard-X.Y.Z-py3-none-any.whl` and `SHA256SUMS.txt` are attached.
+1. Open the draft release on GitHub, review/edit the release notes, and confirm both `hullguard-X.Y.Z-py3-none-any.whl` and `SHA256SUMS.txt` are attached.
 2. Verify the download checksum locally:
 
    ```bash
@@ -88,15 +88,21 @@ After the workflow finishes:
    Get-FileHash .\hullguard-X.Y.Z-py3-none-any.whl -Algorithm SHA256
    ```
 
-3. Publish or update the release on the **OrcaCloud Plugin Hub**. Automated OIDC trusted publishing is tracked in [Issue #21](https://github.com/GCheung55/HullGuard/issues/21); until that lands, publish/update the OrcaCloud listing manually after the GitHub Release is live.
+3. Choose how to publish:
+   - **Publish to GitHub + OrcaCloud:** Click **Publish release** in GitHub. This triggers [`.github/workflows/publish-orcacloud.yml`](.github/workflows/publish-orcacloud.yml) (`on: release: types: [published]`), which requests a short-lived GitHub OIDC token (`audience=orcacloud`), downloads `hullguard-*-py3-none-any.whl`, and uploads it alongside [`docs/orca-cloud.md`](docs/orca-cloud.md) (`description` + `description_path`) and the release notes (`changelog`) to `vars.ORCACLOUD_RELEASE_WORKFLOW_URL`.
+   - **Publish to GitHub only (skip OrcaCloud):** Check **Set as a pre-release** before clicking **Publish release** (`publish-orcacloud.yml` skips pre-releases via `!github.event.release.prerelease`).
+4. For OrcaCloud releases, verify the `Publish to OrcaCloud` workflow log shows HTTP `201` (`{"status":"201","version":"X.Y.Z","level":...}` — full `response.json` is never printed), and confirm the updated version, changelog, and description appear cleanly on the **OrcaCloud Plugin Hub**.
+5. Test installing or updating **HullGuard** directly from OrcaCloud inside OrcaSlicer `2.5.0-dev+` and confirm slicing and the Config UI open normally.
 
 ## 5. Rollback and Recovery
 
-- **Tag pushed, workflow failed before publishing a GitHub Release:** fix the issue on `main`, delete the failed tag locally and on `origin`, re-tag the fixed commit, and push again:
+- **Tag pushed, draft created, issue found before clicking Publish release:** discard the draft release in GitHub, fix the issue on `main`, delete the tag locally and on `origin`, re-tag the fixed commit, and push again:
 
   ```bash
   git tag -d vX.Y.Z
   git push origin --delete vX.Y.Z
   ```
+
+- **Tag pushed, workflow failed before creating the draft release:** fix the issue on `main`, delete the failed tag locally and on `origin`, re-tag the fixed commit, and push again.
 
 - **Bug found after the GitHub Release is published:** do not delete or move a published `vX.Y.Z` tag, since users and caches may already reference it. Edit the GitHub Release notes to warn users if the release should not be used, fix the bug on `main`, and publish a new patch release (`X.Y.(Z+1)`).
