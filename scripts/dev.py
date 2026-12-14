@@ -343,7 +343,7 @@ def check_docs(*, repo_root: Path = REPO_ROOT) -> int:
         ):
             return
 
-        rel_source = source_file.relative_to(repo_root)
+        rel_source = source_file.relative_to(repo_root).as_posix()
         rel_part = target.split("#", 1)[0].split("?", 1)[0]
         if not rel_part:
             return
@@ -540,9 +540,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Bumped version: {old_ver} -> {new_ver}")
             for path in updated:
                 try:
-                    rel = path.relative_to(REPO_ROOT)
+                    rel = path.relative_to(REPO_ROOT).as_posix()
                 except ValueError:
-                    rel = path
+                    rel = str(path)
                 print(f"Updated: {rel}")
             return 0
         if args.command == "verify-wheel":
