@@ -1,4 +1,4 @@
-"""Validation checks for OrcaCloud release metadata and publishing workflow."""
+"""Validation checks for OrcaCloud release metadata and publishing workflows."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import re
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ORCA_CLOUD_DOC = REPO_ROOT / "docs" / "orca-cloud.md"
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
+ORCACLOUD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "publish-orcacloud.yml"
 
 
 def test_orca_cloud_description_meets_platform_constraints() -> None:
@@ -33,17 +34,26 @@ def test_orca_cloud_description_meets_platform_constraints() -> None:
         )
 
 
-def test_release_workflow_configures_safe_orcacloud_oidc_publish() -> None:
+def test_release_workflow_creates_draft_github_release_only() -> None:
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    assert "gh release create" in workflow
+    assert "--draft" in workflow
+    assert "audience=orcacloud" not in workflow
+    assert "id-token: write" not in workflow
+
+
+def test_publish_orcacloud_workflow_configures_safe_oidc_publish() -> None:
+    workflow = ORCACLOUD_WORKFLOW.read_text(encoding="utf-8")
     for required_fragment in (
-        "publish-orcacloud:",
-        "needs: build-and-release",
+        "types: [published]",
+        "!github.event.release.prerelease",
+        "ORCACLOUD_RELEASE_WORKFLOW_URL",
         "id-token: write",
         "audience=orcacloud",
-        "ORCACLOUD_RELEASE_WORKFLOW_URL",
         "docs/orca-cloud.md",
+        "(.release.body // \"\")[0:4000]",
         "'{status: $status, version, level: .security.level}'",
     ):
-        assert required_fragment in workflow, f"Missing {required_fragment!r} in release.yml"
+        assert required_fragment in workflow, f"Missing {required_fragment!r} in publish-orcacloud.yml"
 
     assert "cat response.json" not in workflow
