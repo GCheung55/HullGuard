@@ -26,9 +26,9 @@ HullGuard reads sliced G-code in two streaming passes:
 
 ### Print Comparison (Before / After)
 
-| Control (without HullGuard) | With HullGuard (`solid_flow_mult: 0.75`, `propagate_layers: 2`) |
+| Control (without HullGuard) | With HullGuard |
 | :---: | :---: |
-| ![Baseline 3DBenchy lower hull printed without HullGuard showing the horizontal hull line defect](docs/images/benchy-before.png) | ![3DBenchy lower hull printed with HullGuard only (solid_flow_mult: 0.75, propagate_layers: 2) showing a reduced horizontal hull line](docs/images/benchy-after.png) |
+| ![Baseline 3DBenchy lower hull printed without HullGuard showing the horizontal hull line defect](docs/images/benchy-before.png) | ![3DBenchy lower hull printed with HullGuard only showing a reduced horizontal hull line](docs/images/benchy-after.png) |
 
 *Printed on a Bambu Lab X1C using the `0.20mm Standard` profile (`0.4mm` nozzle). Only the bottom portion of the 3DBenchy was printed to save filament while still reproducing the horizontal hull line defect. The **With HullGuard** sample excludes [Smoothing Wall Speed Along Z](https://github.com/persano/smooth-z-wall-speed-plugin) to isolate HullGuard's effect; HullGuard visibly reduces the hull line, though additional tuning (or pairing with wall-speed smoothing) may be needed to minimize it further.*
 
