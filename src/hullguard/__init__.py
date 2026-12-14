@@ -28,7 +28,7 @@ from hullguard.solver import (
     partition_z_segments,
 )
 
-__version__ = "0.0.4"
+from hullguard._version import __version__
 
 __all__ = [
     "ExtrusionMode",

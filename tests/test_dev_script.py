@@ -22,19 +22,16 @@ def _load_dev_module() -> ModuleType:
     return module
 
 
-def test_bump_version_updates_both_files_and_rejects_invalid_semver(tmp_path: Path) -> None:
+def test_bump_version_updates_version_file_and_rejects_invalid_semver(tmp_path: Path) -> None:
     dev = _load_dev_module()
     (tmp_path / "src" / "hullguard").mkdir(parents=True)
-    pyproject = tmp_path / "pyproject.toml"
-    init_py = tmp_path / "src" / "hullguard" / "__init__.py"
-
-    pyproject.write_text('[project]\nname = "hullguard"\nversion = "0.0.3"\n', encoding="utf-8")
-    init_py.write_text('"""HullGuard"""\n__version__ = "0.0.3"\n', encoding="utf-8")
+    version_py = tmp_path / "src" / "hullguard" / "_version.py"
+    version_py.write_text('"""HullGuard version"""\n__version__ = "0.0.3"\n', encoding="utf-8")
 
     old_v, new_v = dev.bump_version("0.0.4", repo_root=tmp_path)
     assert (old_v, new_v) == ("0.0.3", "0.0.4")
     assert dev.read_current_version(tmp_path) == "0.0.4"
-    assert '__version__ = "0.0.4"' in init_py.read_text(encoding="utf-8")
+    assert '__version__ = "0.0.4"' in version_py.read_text(encoding="utf-8")
 
     with pytest.raises(ValueError, match="MAJOR.MINOR.PATCH"):
         dev.bump_version("v0.0.5", repo_root=tmp_path)

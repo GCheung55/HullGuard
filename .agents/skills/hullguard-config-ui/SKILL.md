@@ -42,7 +42,7 @@ Useful flags for checking every state:
    ```bash
    .venv/bin/python -m pytest -v tests/test_config_ui_browser.py
    ```
-   *(If `playwright` is not installed in the local `.venv`, run `uv sync --extra dev --extra ui` or verify the `ui-browser-tests` CI job on the PR.)*
+   *(If `playwright` is not installed in the local `.venv`, run `uv sync --group dev --group ui` or verify the `ui-browser-tests` CI job on the PR.)*
 2. **Full unit + idempotency suite:**
    ```bash
    .venv/bin/python scripts/dev.py test

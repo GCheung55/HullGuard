@@ -7,6 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from hullguard._version import __version__
 from hullguard.analyzer import analyze_stream
 from hullguard.config import HullGuardConfig
 from hullguard.models import PipelineResult, PipelineStatus, RewriteCounters
@@ -73,8 +74,6 @@ def process_gcode_file(
     output_path: Path | str | None = None,
 ) -> PipelineResult:
     """Run HullGuard's two-pass streaming pipeline on a G-code file."""
-    import hullguard
-
     src_path = Path(path)
     dst_path = Path(output_path) if output_path is not None else src_path
     is_in_place = (output_path is None) or (dst_path.resolve() == src_path.resolve())
@@ -145,7 +144,7 @@ def process_gcode_file(
                     stats,
                     effective_mults,
                     cfg,
-                    version=hullguard.__version__,
+                    version=__version__,
                     line_ending=line_ending,
                     counters=counters,
                 ):

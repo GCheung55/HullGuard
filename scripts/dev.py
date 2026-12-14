@@ -9,14 +9,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
-_PYPROJECT_VERSION_RE = re.compile(r'^(version\s*=\s*)"[^"]+"', re.MULTILINE)
-_INIT_VERSION_RE = re.compile(r'^(__version__\s*=\s*)"[^"]+"', re.MULTILINE)
+_VERSION_RE = re.compile(r'^(__version__\s*=\s*)"([^"]+)"', re.MULTILINE)
 
 
 def resolve_python(repo_root: Path = REPO_ROOT) -> Path:
@@ -32,45 +30,35 @@ def resolve_python(repo_root: Path = REPO_ROOT) -> Path:
 
 
 def read_current_version(repo_root: Path = REPO_ROOT) -> str:
-    """Read `[project].version` from `pyproject.toml`."""
-    pyproject_path = repo_root / "pyproject.toml"
-    data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
-    version = data.get("project", {}).get("version")
-    if not isinstance(version, str) or not version:
-        raise ValueError(f"Missing [project].version in {pyproject_path}")
-    return version
+    """Read `__version__` from `src/hullguard/_version.py`."""
+    version_path = repo_root / "src" / "hullguard" / "_version.py"
+    text = version_path.read_text(encoding="utf-8")
+    match = _VERSION_RE.search(text)
+    if match is None:
+        raise ValueError(f"Missing __version__ assignment in {version_path}")
+    return match.group(2)
 
 
 def bump_version(
     new_version: str, *, repo_root: Path = REPO_ROOT
 ) -> tuple[str, str]:
-    """Validate semver `X.Y.Z` and update `pyproject.toml` and `__init__.py` atomically."""
+    """Validate semver `X.Y.Z` and update `src/hullguard/_version.py` atomically."""
     if not _SEMVER_RE.fullmatch(new_version):
         raise ValueError(
             f"Version must follow MAJOR.MINOR.PATCH (e.g. 0.0.4), got {new_version!r}"
         )
 
-    pyproject_path = repo_root / "pyproject.toml"
-    init_path = repo_root / "src" / "hullguard" / "__init__.py"
-
+    version_path = repo_root / "src" / "hullguard" / "_version.py"
     old_version = read_current_version(repo_root)
-    pyproject_text = pyproject_path.read_text(encoding="utf-8")
-    init_text = init_path.read_text(encoding="utf-8")
+    version_text = version_path.read_text(encoding="utf-8")
 
-    updated_pyproject, py_count = _PYPROJECT_VERSION_RE.subn(
-        rf'\1"{new_version}"', pyproject_text, count=1
+    updated_text, count = _VERSION_RE.subn(
+        rf'\1"{new_version}"', version_text, count=1
     )
-    updated_init, init_count = _INIT_VERSION_RE.subn(
-        rf'\1"{new_version}"', init_text, count=1
-    )
+    if count != 1:
+        raise ValueError(f"Could not locate __version__ field in {version_path}")
 
-    if py_count != 1:
-        raise ValueError(f"Could not locate version field in {pyproject_path}")
-    if init_count != 1:
-        raise ValueError(f"Could not locate __version__ field in {init_path}")
-
-    pyproject_path.write_text(updated_pyproject, encoding="utf-8")
-    init_path.write_text(updated_init, encoding="utf-8")
+    version_path.write_text(updated_text, encoding="utf-8")
     return (old_version, new_version)
 
 
@@ -144,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     bump_p = sub.add_parser(
-        "bump", help="Bump semver across pyproject.toml and src/hullguard/__init__.py."
+        "bump", help="Bump semver in src/hullguard/_version.py."
     )
     bump_p.add_argument("version", help="New MAJOR.MINOR.PATCH version string.")
 

@@ -12,7 +12,7 @@ Requirements:
 ```bash
 git clone https://github.com/GCheung55/HullGuard.git
 cd HullGuard
-uv sync --extra dev
+uv sync --group dev
 ```
 
 ## Common Workflows
@@ -26,7 +26,7 @@ Run the full test suite and CLI idempotency smoke test:
 Run the optional Playwright Chromium behavioral UI tests (install Chromium once if needed):
 
 ```bash
-uv sync --extra dev --extra ui
+uv sync --group dev --group ui
 uv run --no-sync playwright install chromium
 uv run --no-sync python -m pytest -v tests/test_config_ui_browser.py
 ```
@@ -43,7 +43,7 @@ Build the pure-Python wheel into `dist/`:
 .venv/bin/python scripts/dev.py build
 ```
 
-Bump the package semver across `pyproject.toml` and `src/hullguard/__init__.py` atomically:
+Bump the package semver in `src/hullguard/_version.py` (used dynamically by `pyproject.toml` and `hullguard.__version__`):
 
 ```bash
 .venv/bin/python scripts/dev.py bump 0.0.4
