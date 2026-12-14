@@ -9,3 +9,4 @@ build/
 /*.gcode
 *.3mf
 *.stl
+.worktrees/
