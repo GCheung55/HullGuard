@@ -33,6 +33,9 @@ jobs:
       - name: Run test suite and CLI idempotency smoke test
         run: uv run --no-sync python scripts/dev.py test
 
+      - name: Run pytest with coverage
+        run: uv run --no-sync python -m pytest --cov=hullguard --cov-report=term-missing -q tests/
+
       - name: Run CLI --inspect smoke test
         run: uv run --no-sync python -m hullguard.cli --inspect tests/fixtures/benchy_klipper.gcode --json
 
