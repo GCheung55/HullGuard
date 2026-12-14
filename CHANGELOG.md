@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-14
+
 ### Added
 - Read-only `--inspect` mode (and optional `--3mf` archive inspection) in [`hullguard.inspector`](src/hullguard/inspector.py) and `hullguard.cli`.
 - Cross-platform local development helper (`scripts/dev.py`) for `test`, `build`, and `bump`.
@@ -17,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Wired `has_config_ui()` and `get_config_ui()` into [`HullGuardCapability`](src/hullguard/orca_plugin.py), synced baseline specs, and verified bundled UI assets in the isolated `.whl` CI check ([#7](https://github.com/GCheung55/HullGuard/issues/7)).
 - Playwright Chromium behavioral UI tests (`tests/test_config_ui_browser.py`), optional `ui` dev dependency group, and `ui-browser-tests` CI job ([#15](https://github.com/GCheung55/HullGuard/issues/15)).
 - Repository documentation, GNU AGPL-3.0 `LICENSE`, Stitch Config UI visuals (`docs/images/`), issue/PR templates, and release workflow ([#16](https://github.com/GCheung55/HullGuard/issues/16)).
+- HullGuard vector icon (`docs/images/hullguard-icon.svg`) and OrcaCloud raster PNG exports (`320x320` and `512x512`) across the README, Config UI, and Stitch screens ([#20](https://github.com/GCheung55/HullGuard/issues/20)).
+- Uniform default-value badges (`default: <value>`) next to every field name in the custom Config UI ([#22](https://github.com/GCheung55/HullGuard/issues/22)).
+- Real before/after 3DBenchy lower-hull comparison photos and print setup details in `README.md` ([#25](https://github.com/GCheung55/HullGuard/issues/25)).
+- Release process runbook (`RELEASE.md`) linked from `README.md` and `CONTRIBUTING.md` ([#26](https://github.com/GCheung55/HullGuard/issues/26)).
 
 ### Changed
 - Consolidated redundant `enable_flow_attenuation` into `enabled` (`HullGuardConfig` now has 13 active fields); `migrate_config()` folds `enable_flow_attenuation: false` into `enabled: false` before stripping deprecated keys ([#5](https://github.com/GCheung55/HullGuard/issues/5)).
