@@ -74,6 +74,6 @@ python3 scripts/preview_config_ui.py --config '{"solid_flow_mult": 0.85, "propag
 2. Add or update unit tests in [`tests/`](tests/) alongside code changes.
 3. Confirm `.venv/bin/python scripts/dev.py test` passes with zero failures (or open a draft PR if you want early feedback while iterating).
 4. Reference the related GitHub issue (`Closes #<number>`) in the PR description.
-5. Check that GitHub Actions (`test-and-build` across `ubuntu-latest`, `macos-latest`, `windows-latest` on Python `3.12`/`3.13`, plus `ui-browser-tests`) passes cleanly.
+5. Check that GitHub Actions (`test-and-build` across `ubuntu-latest`, `macos-latest`, `windows-latest` on Python `3.12`/`3.13`/`3.14`, plus `ui-browser-tests`) passes cleanly.
 
 All contributions are licensed under GNU `AGPL-3.0-or-later` (see [LICENSE](LICENSE)).

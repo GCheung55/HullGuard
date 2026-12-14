@@ -6,7 +6,7 @@ This runbook documents how to verify, version, build, tag, and publish a HullGua
 
 - Local `main` synced with `origin/main` and no uncommitted changes.
 - Python `>= 3.12` and `uv` installed (or `.venv` set up per [CONTRIBUTING.md](CONTRIBUTING.md)).
-- Passing [CI checks](.github/workflows/ci.yml) (`test-and-build` across Linux, macOS, and Windows on Python 3.12/3.13, plus `ui-browser-tests`).
+- Passing [CI checks](.github/workflows/ci.yml) (`test-and-build` across Linux, macOS, and Windows on Python 3.12/3.13/3.14, plus `ui-browser-tests`).
 - Push access to `GCheung55/HullGuard` (for branch pushes, PR merges, and `v*` tags).
 
 ## 1. Pre-Release Verification
