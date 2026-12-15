@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Used `curl --form-string "metadata=$metadata"` instead of `-F` in [`.github/workflows/publish-orcacloud.yml`](.github/workflows/publish-orcacloud.yml) so semicolons in `docs/orca-cloud.md` or release notes do not truncate the JSON metadata payload.
+
 ## [0.0.5] - 2026-12-15
 
 ### Added

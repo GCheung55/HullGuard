@@ -54,7 +54,7 @@ jobs:
             '{version: $version, description: $description, description_path: $description_path}
              + (if $changelog == "" then {} else {changelog: $changelog} end)')"
 
-          args=(-F "metadata=$metadata")
+          args=(--form-string "metadata=$metadata")
           shopt -s nullglob
           for file in $PLUGIN_FILES; do
             args+=(-F "files=@$file")
