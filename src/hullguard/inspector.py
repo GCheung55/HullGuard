@@ -244,9 +244,7 @@ def inspect_gcode_file(
     )
 
 
-def format_inspection_report(
-    report: InspectionReport, *, all_layers: bool = False
-) -> str:
+def format_inspection_report(report: InspectionReport, *, all_layers: bool = False) -> str:
     """Format an `InspectionReport` into a human-readable diagnostic summary and table."""
     lines = [
         f"File: {report.gcode_path}",
@@ -258,7 +256,8 @@ def format_inspection_report(
         ),
         (
             f"Flagged layers ({len(report.layers_flagged)}): {list(report.layers_flagged)} | "
-            f"Protected backing ({len(report.layers_protected)}): {list(report.layers_protected)} | "
+            f"Protected backing ({len(report.layers_protected)}): "
+            f"{list(report.layers_protected)} | "
             f"Estimated E delta: {report.estimated_total_e_delta:+.3f} mm"
         ),
     ]
@@ -275,9 +274,7 @@ def format_inspection_report(
     if all_layers:
         selected_indices = list(range(len(report.layers)))
     else:
-        notable = {
-            idx for idx, row in enumerate(report.layers) if row.status != "-"
-        }
+        notable = {idx for idx, row in enumerate(report.layers) if row.status != "-"}
         if not notable:
             lines.append("Layers: (no transition layers detected; use --all-layers to show all)")
             return "\n".join(lines)

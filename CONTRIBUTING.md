@@ -23,6 +23,20 @@ Run the full test suite and CLI idempotency smoke test:
 .venv/bin/python scripts/dev.py test
 ```
 
+Run Ruff linting, formatting checks, and mypy static type checking:
+
+```bash
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync mypy src scripts
+```
+
+Optionally install the [`pre-commit`](https://pre-commit.com/) hooks defined in [`.pre-commit-config.yaml`](.pre-commit-config.yaml) to auto-check and format staged changes on commit:
+
+```bash
+pre-commit install
+```
+
 Run the optional Playwright Chromium behavioral UI tests (install Chromium once if needed):
 
 ```bash
@@ -79,8 +93,8 @@ python3 scripts/preview_config_ui.py --config '{"solid_flow_mult": 0.85, "propag
 
 1. Create a feature branch or worktree from up-to-date `main`.
 2. Add or update unit tests in [`tests/`](tests/) alongside code changes.
-3. Confirm `.venv/bin/python scripts/dev.py test` and `.venv/bin/python scripts/dev.py check-docs` pass with zero failures (or open a draft PR if you want early feedback while iterating).
+3. Confirm `.venv/bin/python scripts/dev.py test`, `.venv/bin/python scripts/dev.py check-docs`, `.venv/bin/ruff check .`, `.venv/bin/ruff format --check .`, and `.venv/bin/mypy src scripts` pass with zero failures (or open a draft PR if you want early feedback while iterating).
 4. Reference the related GitHub issue (`Closes #<number>`) in the PR description.
-5. Check that GitHub Actions (`test-and-build` across `ubuntu-latest`, `macos-latest`, `windows-latest` on Python `3.12`/`3.13`/`3.14`, plus `ui-browser-tests`) passes cleanly.
+5. Check that GitHub Actions (`test-and-build` across `ubuntu-latest`, `macos-latest`, `windows-latest` on Python `3.12`/`3.13`/`3.14`, `ui-browser-tests`, and `lint-and-typecheck`) passes cleanly.
 
 All contributions are licensed under GNU `AGPL-3.0-or-later` (see [LICENSE](LICENSE)).

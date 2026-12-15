@@ -16,10 +16,9 @@ _SCHEMA_PLACEHOLDER = "__HULLGUARD_SCHEMA_JSON__"
 @functools.lru_cache(maxsize=1)
 def _read_bundled_template() -> str:
     return (
-        resources.files("hullguard")
-        .joinpath("assets/config_ui.html")
-        .read_text(encoding="utf-8")
+        resources.files("hullguard").joinpath("assets/config_ui.html").read_text(encoding="utf-8")
     )
+
 
 _EXPERT_TYPE_CAUTION = (
     "Only modify these OrcaSlicer ;TYPE: / ; FEATURE: names if you inspect your G-code "
@@ -41,7 +40,7 @@ UI_FIELD_META: dict[str, dict[str, Any]] = {
         "group": "Primary Tuning",
         "label": "Solid Infill Flow Multiplier",
         "description": (
-            "Multiplies extrusion flow on transition solid-infill layers (0.75–1.00). "
+            "Multiplies extrusion flow on transition solid-infill layers (0.75\u20131.00). "
             "Lower values relieve outward hull bulge."
         ),
         "caution": None,
@@ -53,7 +52,7 @@ UI_FIELD_META: dict[str, dict[str, Any]] = {
         "label": "Propagate Layers",
         "description": (
             "Additional layers above each sparse-to-solid transition to continue "
-            "attenuating flow (0–10)."
+            "attenuating flow (0\u201310)."
         ),
         "caution": None,
         "step": 1,
@@ -72,7 +71,8 @@ UI_FIELD_META: dict[str, dict[str, Any]] = {
         "group": "Flow & Resync",
         "label": "Preserve top-surface backing layer",
         "description": (
-            "Keep full extrusion flow on the solid layer immediately supporting visible top surfaces."
+            "Keep full extrusion flow on the solid layer immediately supporting "
+            "visible top surfaces."
         ),
         "caution": None,
     },
@@ -105,7 +105,7 @@ UI_FIELD_META: dict[str, dict[str, Any]] = {
         "label": "Minimum Solid Extrusion",
         "description": (
             "Minimum solid-infill filament extruded on a layer (mm) before it qualifies "
-            "as a transition layer (0.1–10000.0 mm)."
+            "as a transition layer (0.1\u201310000.0 mm)."
         ),
         "caution": None,
         "step": 0.5,
@@ -116,7 +116,7 @@ UI_FIELD_META: dict[str, dict[str, Any]] = {
         "label": "Solid Jump Ratio",
         "description": (
             "Minimum ratio of current-layer to previous-layer solid extrusion required "
-            "to trigger transition detection (1.1–50.0)."
+            "to trigger transition detection (1.1\u201350.0)."
         ),
         "caution": None,
         "step": 0.1,
@@ -127,7 +127,7 @@ UI_FIELD_META: dict[str, dict[str, Any]] = {
         "label": "Minimum Previous Sparse Extrusion",
         "description": (
             "Minimum sparse-infill extrusion on the preceding layer (mm) confirming "
-            "a sparse-to-solid transition (0.0–10000.0 mm)."
+            "a sparse-to-solid transition (0.0\u201310000.0 mm)."
         ),
         "caution": None,
         "step": 0.1,
@@ -175,8 +175,7 @@ def build_ui_schema() -> dict[str, Any]:
         missing = sorted(config_keys - ui_keys)
         extra = sorted(ui_keys - config_keys)
         raise RuntimeError(
-            f"UI_FIELD_META out of sync with HullGuardConfig "
-            f"(missing={missing}, extra={extra})"
+            f"UI_FIELD_META out of sync with HullGuardConfig (missing={missing}, extra={extra})"
         )
 
     ordered_fields: list[dict[str, Any]] = []
@@ -218,11 +217,7 @@ def build_ui_schema() -> dict[str, Any]:
 
 def _escape_json_for_script(raw_json: str) -> str:
     """Escape HTML-sensitive characters inside embedded JSON `<script>` blocks."""
-    return (
-        raw_json.replace("&", "\\u0026")
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-    )
+    return raw_json.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def render_config_ui(*, template_path: Path | None = None) -> str:

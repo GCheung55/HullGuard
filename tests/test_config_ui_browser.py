@@ -189,7 +189,10 @@ def test_cuj2_live_validation_int_nonempty_and_disjoint_overlap(page) -> None:  
     assert save_btn.is_enabled()
 
 
-def test_cuj3_and_cuj5_legacy_migration_wrong_type_auto_expand_and_save(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_cuj3_and_cuj5_legacy_migration_wrong_type_auto_expand_and_save(
+    page,
+    tmp_path: Path,  # type: ignore[no-untyped-def]
+) -> None:
     page.add_init_script(
         """
         window.__savedPayloads = [];
@@ -361,7 +364,8 @@ def test_preview_config_ui_script_output_in_chromium(page, tmp_path: Path) -> No
     rc = preview.main(
         [
             "--config",
-            '{"enable_speed_smoothing": false, "enable_flow_attenuation": false, "solid_flow_mult": 0.50}',
+            '{"enable_speed_smoothing": false, "enable_flow_attenuation": false, '
+            '"solid_flow_mult": 0.50}',
             "--scope",
             "preset",
             "--has-preset-override",
@@ -412,7 +416,10 @@ def test_m82_resync_select_custom_styling_and_interaction(page, tmp_path: Path) 
           };
           window.__selectTestHost = {
             setTheme: function (t) { if (themeCb) themeCb(t); },
-            setReadOnly: function (ro) { ctx.readOnly = ro; if (cfgCb) cfgCb(Object.assign({}, currentCfg)); }
+            setReadOnly: function (ro) {
+              ctx.readOnly = ro;
+              if (cfgCb) cfgCb(Object.assign({}, currentCfg));
+            }
           };
         })();
         """
@@ -497,7 +504,9 @@ def test_header_brand_icon_renders_in_light_and_dark_themes(page, tmp_path: Path
         (function () {
           var themeCb = null;
           window.orca = {
-            getContext: function () { return { scope: "global", readOnly: false, hasPresetOverride: false }; },
+            getContext: function () {
+              return { scope: "global", readOnly: false, hasPresetOverride: false };
+            },
             getConfig: function () { return {}; },
             saveConfig: function () {},
             restoreDefaults: function () {},
@@ -549,14 +558,18 @@ def _format_expected_default(key: str, value: object) -> str:
 
 
 def test_default_value_badges_render_uniformly_in_light_and_dark_themes(
-    page, browser, tmp_path: Path  # type: ignore[no-untyped-def]
+    page,
+    browser,
+    tmp_path: Path,  # type: ignore[no-untyped-def]
 ) -> None:
     page.add_init_script(
         """
         (function () {
           var themeCb = null;
           window.orca = {
-            getContext: function () { return { scope: "global", readOnly: false, hasPresetOverride: false }; },
+            getContext: function () {
+              return { scope: "global", readOnly: false, hasPresetOverride: false };
+            },
             getConfig: function () { return {}; },
             saveConfig: function () {},
             restoreDefaults: function () {},
@@ -622,10 +635,14 @@ def test_default_value_badges_render_uniformly_in_light_and_dark_themes(
         dark_pg = dark_ctx.new_page()
         dark_pg.goto(ui_file.as_uri())
         dark_pg.locator("#advanced-details > summary").click()
-        dark_pg.locator('.hg-default-badge[data-default-for="min_solid_e_mm"]').wait_for(state="visible")
+        dark_pg.locator('.hg-default-badge[data-default-for="min_solid_e_mm"]').wait_for(
+            state="visible"
+        )
         fallback_badges = dark_pg.locator(".hg-default-badge")
         assert fallback_badges.count() == 13
         fallback_styles = [tuple(item) for item in fallback_badges.evaluate_all(style_script)]
-        assert set(fallback_styles) == {("rgb(22, 101, 52)", "rgb(21, 128, 61)", "rgb(240, 253, 244)")}
+        assert set(fallback_styles) == {
+            ("rgb(22, 101, 52)", "rgb(21, 128, 61)", "rgb(240, 253, 244)")
+        }
     finally:
         dark_ctx.close()

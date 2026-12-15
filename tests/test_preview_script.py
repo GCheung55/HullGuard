@@ -137,7 +137,7 @@ def test_preview_context_and_theme_flags(tmp_path: Path) -> None:
     content = out_file.read_text(encoding="utf-8")
     assert '<html lang="en" data-orca-theme="dark">' in content
     assert (
-        'window.__HULLGUARD_PREVIEW_CONTEXT__ = '
+        "window.__HULLGUARD_PREVIEW_CONTEXT__ = "
         '{"scope": "preset", "readOnly": true, "hasPresetOverride": true};'
     ) in content
 

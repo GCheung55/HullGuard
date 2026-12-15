@@ -99,7 +99,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--config",
         dest="config_spec",
         default=None,
-        help="Optional JSON file path or inline JSON object to pre-seed mock window.orca.getConfig().",
+        help=(
+            "Optional JSON file path or inline JSON object to pre-seed "
+            "mock window.orca.getConfig()."
+        ),
     )
     parser.add_argument(
         "--scope",
@@ -148,9 +151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         config_data = (
-            load_preview_config(args.config_spec)
-            if args.config_spec is not None
-            else None
+            load_preview_config(args.config_spec) if args.config_spec is not None else None
         )
         html = build_preview_html(
             config_data=config_data,

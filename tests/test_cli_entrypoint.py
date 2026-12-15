@@ -18,9 +18,7 @@ from hullguard.cli import main as cli_main
 
 
 @pytest.mark.parametrize("flag", ["--version", "-V"])
-def test_cli_main_version_flags(
-    flag: str, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_cli_main_version_flags(flag: str, capsys: pytest.CaptureFixture[str]) -> None:
     rc = cli_main([flag])
     captured = capsys.readouterr()
     assert rc == 0
@@ -83,9 +81,7 @@ def test_python_m_hullguard_help() -> None:
 
 
 def test_console_script_entrypoint_version() -> None:
-    eps = importlib.metadata.entry_points(group="console_scripts").select(
-        name="hullguard"
-    )
+    eps = importlib.metadata.entry_points(group="console_scripts").select(name="hullguard")
     assert any(ep.value == "hullguard.cli:main" for ep in eps)
 
     script_name = "hullguard.exe" if os.name == "nt" else "hullguard"

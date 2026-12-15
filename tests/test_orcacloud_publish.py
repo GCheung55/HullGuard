@@ -5,7 +5,6 @@ from __future__ import annotations
 import pathlib
 import re
 
-
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ORCA_CLOUD_DOC = REPO_ROOT / "docs" / "orca-cloud.md"
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
@@ -51,9 +50,11 @@ def test_publish_orcacloud_workflow_configures_safe_oidc_publish() -> None:
         "id-token: write",
         "audience=orcacloud",
         "docs/orca-cloud.md",
-        "(.release.body // \"\")[0:4000]",
+        '(.release.body // "")[0:4000]',
         "'{status: $status, version, level: .security.level}'",
     ):
-        assert required_fragment in workflow, f"Missing {required_fragment!r} in publish-orcacloud.yml"
+        assert required_fragment in workflow, (
+            f"Missing {required_fragment!r} in publish-orcacloud.yml"
+        )
 
     assert "cat response.json" not in workflow

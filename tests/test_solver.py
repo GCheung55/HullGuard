@@ -118,12 +118,15 @@ class TestDetectTransitionLayers:
         stats_internal_bridge = [
             _layer(0, solid_infill_e=0.0, total_solid_e=20.0),
             _layer(1, sparse_infill_e=5.0, total_solid_e=0.0),
-            _layer(2, bridge_e=10.0, internal_bridge_e=10.0, sparse_infill_e=0.0, total_solid_e=0.0),
+            _layer(
+                2, bridge_e=10.0, internal_bridge_e=10.0, sparse_infill_e=0.0, total_solid_e=0.0
+            ),
             _layer(3, solid_infill_e=25.0, total_solid_e=25.0),
         ]
         assert detect_transition_layers(stats_internal_bridge, cfg) == {2, 3}
         assert detect_transition_layers(
-            stats_internal_bridge, HullGuardConfig(propagate_layers=1, attenuate_transition_bridges=False)
+            stats_internal_bridge,
+            HullGuardConfig(propagate_layers=1, attenuate_transition_bridges=False),
         ) == {3}
 
     def test_infill_combination_zero_sparse_odd_layer_lookback(self) -> None:
@@ -138,7 +141,7 @@ class TestDetectTransitionLayers:
         assert detect_transition_layers(stats, cfg) == {3, 4}
 
     def test_sloped_deck_bridge_with_colocated_sparse_infill(self) -> None:
-        # Bridge layer also has >= 0.5 mm sparse infill; total_solid_e excludes bridge_e so it stays 0.0
+        # Bridge layer also has >= 0.5 mm sparse infill; total_solid_e excludes bridge_e (0.0)
         cfg = HullGuardConfig()
         stats = [
             _layer(0, solid_infill_e=0.0, total_solid_e=20.0),
@@ -175,9 +178,11 @@ class TestDetectTransitionLayers:
         stats: list[LayerStats] = []
         # Object 1: layers 0..49, ends with sparse infill at index 49
         for i in range(49):
-            stats.append(_layer(i, z_height=round((i + 1) * 0.2, 4), total_solid_e=0.0, sparse_infill_e=0.0))
+            stats.append(
+                _layer(i, z_height=round((i + 1) * 0.2, 4), total_solid_e=0.0, sparse_infill_e=0.0)
+            )
         stats.append(_layer(49, z_height=10.0, sparse_infill_e=6.0, total_solid_e=0.0))
-        # Object 2: starts at global index 50 (z resets to 0.2) with solid layer 50 (must NOT flag!),
+        # Object 2 starts at global index 50 (z resets to 0.2) with solid L50 (must NOT flag!),
         # then sparse at 51, solid transition at 52 & 53
         stats.append(_layer(50, z_height=0.2, solid_infill_e=30.0, total_solid_e=30.0))
         stats.append(_layer(51, z_height=0.4, sparse_infill_e=5.0, total_solid_e=0.0))
@@ -197,9 +202,7 @@ class TestDetectTransitionLayers:
         ) == {3, 4, 5}
         assert detect_transition_layers(
             k_stats,
-            HullGuardConfig(
-                preserve_top_backing_layer=False, attenuate_transition_bridges=False
-            ),
+            HullGuardConfig(preserve_top_backing_layer=False, attenuate_transition_bridges=False),
         ) == {4, 5}
 
         with (FIXTURES_DIR / "benchy_bambu.gcode").open(encoding="utf-8") as fh:

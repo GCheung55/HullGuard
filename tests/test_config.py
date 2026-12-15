@@ -93,9 +93,7 @@ def test_inclusive_bounds_accepted(field_name: str, low: float, high: float) -> 
         ("propagate_layers", 11),
     ],
 )
-def test_out_of_range_numeric_fields_raise_value_error(
-    field_name: str, bad_value: float
-) -> None:
+def test_out_of_range_numeric_fields_raise_value_error(field_name: str, bad_value: float) -> None:
     with pytest.raises(ValueError):
         HullGuardConfig(**{field_name: bad_value})
 
@@ -122,9 +120,7 @@ def test_float_fields_reject_non_finite_bool_and_wrong_types(
 
 @pytest.mark.parametrize("field_name", ["propagate_layers"])
 @pytest.mark.parametrize("bad_value", [True, False, 1.0, 1.5, "1", None])
-def test_int_fields_reject_bool_float_and_wrong_types(
-    field_name: str, bad_value: object
-) -> None:
+def test_int_fields_reject_bool_float_and_wrong_types(field_name: str, bad_value: object) -> None:
     with pytest.raises(ValueError):
         HullGuardConfig(**{field_name: bad_value})  # type: ignore[arg-type]
 
@@ -248,9 +244,7 @@ def test_migrate_config_semantics_and_fail_closed_unknown_keys() -> None:
     assert removed_omitted == ["enable_flow_attenuation"]
 
     # `enable_flow_attenuation=True` does not override explicit `enabled=False`
-    cleaned_preserve, _ = migrate_config(
-        {"enabled": False, "enable_flow_attenuation": True}
-    )
+    cleaned_preserve, _ = migrate_config({"enabled": False, "enable_flow_attenuation": True})
     assert cleaned_preserve == {"enabled": False}
 
     # All 6 deprecated keys are stripped cleanly
@@ -261,9 +255,7 @@ def test_migrate_config_semantics_and_fail_closed_unknown_keys() -> None:
     assert removed_all == sorted(DEPRECATED_CONFIG_KEYS)
 
     # Unrecognized non-deprecated keys remain intact so from_mapping stays fail-closed
-    cleaned_typo, removed_typo = migrate_config(
-        {"enable_speed_smoothing": False, "typo_key": 123}
-    )
+    cleaned_typo, removed_typo = migrate_config({"enable_speed_smoothing": False, "typo_key": 123})
     assert removed_typo == ["enable_speed_smoothing"]
     assert cleaned_typo == {"typo_key": 123}
     with pytest.raises(ValueError, match="Unknown"):
