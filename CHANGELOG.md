@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-15
+
 ### Added
 - Automated OIDC OrcaCloud publishing workflow ([`.github/workflows/publish-orcacloud.yml`](.github/workflows/publish-orcacloud.yml)) triggered on published GitHub releases, plus repository-managed OrcaCloud listing copy in [`docs/orca-cloud.md`](docs/orca-cloud.md) ([#21](https://github.com/GCheung55/HullGuard/issues/21)).
 - Package entrypoint `python -m hullguard` (`src/hullguard/__main__.py`), CLI `-V` / `--version` flag, and `pytest-cov` branch coverage configuration ([#34](https://github.com/GCheung55/HullGuard/issues/34)).

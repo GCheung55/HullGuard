@@ -6,8 +6,8 @@ HullGuard is pre-1.0. Security fixes apply to `main` and the latest minor/patch 
 
 | Version | Supported |
 | :--- | :--- |
-| `0.0.4` / `main` | Yes |
-| `< 0.0.4` | No (please upgrade) |
+| `0.0.5` / `main` | Yes |
+| `< 0.0.5` | No (please upgrade) |
 
 ## Reporting a Vulnerability
 

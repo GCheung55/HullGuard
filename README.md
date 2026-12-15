@@ -74,7 +74,7 @@ HullGuard reads sliced G-code in two streaming passes:
 Install from a built wheel into a Python `>= 3.12` environment:
 
 ```bash
-pip install dist/hullguard-0.0.4-py3-none-any.whl
+pip install dist/hullguard-0.0.5-py3-none-any.whl
 ```
 
 ---
