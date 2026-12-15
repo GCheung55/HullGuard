@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| **Status** | Implemented (Synced to `v0.0.4`) |
-| **Current Release** | `v0.0.4` (pre-1.0 development series) |
+| **Status** | Implemented (Synced to `v0.0.5`) |
+| **Current Release** | `v0.0.5` (pre-1.0 development series) |
 | **Target Host** | OrcaSlicer `2.5.0-dev+` ([SoftFever/OrcaSlicer#14530](https://github.com/SoftFever/OrcaSlicer/pull/14530), embedded CPython `>=3.12`) |
 | **Distribution** | Pure-Python `.whl` package ([`pyproject.toml`](../../pyproject.toml), [`src/hullguard/`](../../src/hullguard/__init__.py)) + standalone CLI ([`cli.py`](../../src/hullguard/cli.py)) |
 | **Document Path** | [`docs/designs/initial-spec.md`](initial-spec.md) |
@@ -314,7 +314,7 @@ Define `flow_active = cfg.solid_flow_mult < 1.0 and len(layer_flow_mults) > 0` (
   - Processing flags: `--config <json_path>`, `--solid-flow-mult <float>`, `--verify-idempotent` (re-runs `process_gcode_file()` in place on the produced output file and asserts `PipelineStatus.SKIPPED` + byte-for-byte identity).
   - Read-only inspection flags: `--inspect` (analyze input G-code without modifying any file), `--3mf <archive.3mf>` (include extracted OrcaSlicer settings in `--inspect` output), `--all-layers` (include every layer rather than transition neighborhoods only), and `--json` (emit machine-readable JSON).
   - Exit codes: `0` on `APPLIED`, `SKIPPED`, or successful `--inspect`; `1` on recoverable input/config error; `2` on CLI argument error.
-- **Version Source of Truth:** `__version__ = "0.0.4"` in [`src/hullguard/_version.py`](../../src/hullguard/_version.py), read dynamically by [`pyproject.toml`](../../pyproject.toml) (`dynamic = ["version"]` via `[tool.hatch.version]`), re-exported by [`__init__.py`](../../src/hullguard/__init__.py), and imported directly from `hullguard._version` in [`pipeline.py`](../../src/hullguard/pipeline.py) and [`cli.py`](../../src/hullguard/cli.py).
+- **Version Source of Truth:** `__version__ = "0.0.5"` in [`src/hullguard/_version.py`](../../src/hullguard/_version.py), read dynamically by [`pyproject.toml`](../../pyproject.toml) (`dynamic = ["version"]` via `[tool.hatch.version]`), re-exported by [`__init__.py`](../../src/hullguard/__init__.py), and imported directly from `hullguard._version` in [`pipeline.py`](../../src/hullguard/pipeline.py) and [`cli.py`](../../src/hullguard/cli.py).
 
 ---
 
