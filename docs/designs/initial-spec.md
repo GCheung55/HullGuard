@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| **Status** | Implemented (Synced to `v0.0.3`) |
-| **Current Release** | `v0.0.3` (pre-1.0 development series) |
+| **Status** | Implemented (Synced to `v0.0.4`) |
+| **Current Release** | `v0.0.4` (pre-1.0 development series) |
 | **Target Host** | OrcaSlicer `2.5.0-dev+` ([SoftFever/OrcaSlicer#14530](https://github.com/SoftFever/OrcaSlicer/pull/14530), embedded CPython `>=3.12`) |
 | **Distribution** | Pure-Python `.whl` package ([`pyproject.toml`](../../pyproject.toml), [`src/hullguard/`](../../src/hullguard/__init__.py)) + standalone CLI ([`cli.py`](../../src/hullguard/cli.py)) |
 | **Document Path** | [`docs/designs/initial-spec.md`](initial-spec.md) |
@@ -26,14 +26,14 @@ HullGuard automates transition detection and targeted flow relief directly in po
 
 ### 1.2 Scope Boundaries
 
-- **Target Host & Runtime:** OrcaSlicer `2.5.0-dev+` embedded CPython (`>=3.12`) Plugin System ([SoftFever/OrcaSlicer#14530](https://github.com/SoftFever/OrcaSlicer/pull/14530)), plus a standalone headless CLI (`python -m hullguard.cli`) usable independently or via standard slicer post-processing script hooks.
+- **Target Host & Runtime:** OrcaSlicer `2.5.0-dev+` embedded CPython (`>=3.12`) Plugin System ([SoftFever/OrcaSlicer#14530](https://github.com/SoftFever/OrcaSlicer/pull/14530)), plus a standalone headless CLI (`hullguard`, `python -m hullguard`, `python -m hullguard.cli`, supporting `-V`/`--version` and read-only `--inspect` diagnostics) usable independently or via standard slicer post-processing script hooks.
 - **Supported Plugin Type & Hook:** `HullGuardPlugin(orca.base)` registering `HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase)`, executing exclusively at `orca.slicing.Step.psGCodePostProcess` via streaming atomic in-place replacement of `ctx.gcode_path` on the slicing worker thread.
 - **Supported G-Code Dialects:** Both OrcaSlicer comment dialects—standard Klipper/Marlin/PrusaSlicer (`;LAYER_CHANGE`, `;Z:`, `;HEIGHT:`, `;TYPE:`) and Bambu Lab (`; CHANGE_LAYER`, `; Z_HEIGHT:`, `; LAYER_HEIGHT:`, `; FEATURE:`).
 - **Core Mitigations Automated:**
   - Directional sparse-to-solid transition layer detection via decoupled solid-mass (`total_solid_e`) and sparse-infill (`sparse_infill_e`) per-layer analysis, with 2-layer lookback tolerating intervening bridge layers and `infill_combination` zero-sparse odd layers while excluding solid bottom shells.
   - Selective internal solid-infill and `Internal Bridge` (`attenuate_transition_bridges: bool = True`, excluding exterior `Bridge`) flow attenuation on flagged transition layers, with graduated linear decay (`enable_graduated_flow_decay: bool = True`) across propagated layers, top-surface backing protection (`preserve_top_backing_layer: bool = True`), `excluded_surface_types` exclusion (`"Top surface"`, `"Bottom surface"`), case-insensitive (`.casefold()`) feature matching, and local `G92` re-synchronization by default in `M82` mode.
   - Zero feedrate (`F`) mutation: HullGuard leaves all speed/feedrate tokens unmodified, composing cleanly with OrcaSlicer's `Smoothing Wall Speed Along Z Plugin` ([SoftFever/OrcaSlicer#16399](https://github.com/SoftFever/OrcaSlicer/issues/16399)).
-- **Configuration & Packaging:** Pure-Python `.whl` package ([`pyproject.toml`](../../pyproject.toml) with [`src/hullguard/`](../../src/hullguard/__init__.py)) installed via OrcaSlicer's bundled [`uv`](https://docs.astral.sh/uv/) tool. Plugin configuration resolves through OrcaSlicer's `PythonPluginBase.get_config()` / `get_default_config()` mechanism (capability name `"HullGuard"` omits `;`, which OrcaSlicer uses as an internal manifest delimiter), with `has_config_ui()` / `get_config_ui()` serving a self-contained offline HTML configuration UI ([`config_ui.py`](../../src/hullguard/config_ui.py) + [`assets/config_ui.html`](../../src/hullguard/assets/config_ui.html), see [`custom-config-ui.md`](custom-config-ui.md)) and automatic legacy key migration via `migrate_config()`.
+- **Configuration & Packaging:** Pure-Python `.whl` package ([`pyproject.toml`](../../pyproject.toml) with [`src/hullguard/`](../../src/hullguard/__init__.py) and PEP 561 [`py.typed`](../../src/hullguard/py.typed)) installed via OrcaSlicer's bundled [`uv`](https://docs.astral.sh/uv/) tool. Plugin configuration resolves through OrcaSlicer's `PythonPluginBase.get_config()` / `get_default_config()` mechanism (capability name `"HullGuard"` omits `;`, which OrcaSlicer uses as an internal manifest delimiter), with `has_config_ui()` / `get_config_ui()` serving a self-contained offline HTML configuration UI ([`config_ui.py`](../../src/hullguard/config_ui.py) loading [`assets/config_ui.html`](../../src/hullguard/assets/config_ui.html) via `importlib.resources`, see [`custom-config-ui.md`](custom-config-ui.md)) and automatic legacy key migration via `migrate_config()`.
 
 ### 1.3 Non-Goals
 
@@ -70,22 +70,26 @@ HullGuard automates transition detection and targeted flow relief directly in po
 
 ### 3.1 Architecture & Module Boundaries
 
-The codebase enforces a strict isolation boundary: core modules ([`__init__.py`](../../src/hullguard/__init__.py), [`models.py`](../../src/hullguard/models.py), [`config.py`](../../src/hullguard/config.py), [`config_ui.py`](../../src/hullguard/config_ui.py), [`parser.py`](../../src/hullguard/parser.py), [`analyzer.py`](../../src/hullguard/analyzer.py), [`solver.py`](../../src/hullguard/solver.py), [`rewriter.py`](../../src/hullguard/rewriter.py), [`pipeline.py`](../../src/hullguard/pipeline.py), [`inspector.py`](../../src/hullguard/inspector.py), [`cli.py`](../../src/hullguard/cli.py)) import **only the Python `>=3.12` standard library** and have zero dependency on `orca`. Only [`orca_plugin.py`](../../src/hullguard/orca_plugin.py) imports `orca`.
+The codebase enforces a strict isolation boundary: core modules ([`__init__.py`](../../src/hullguard/__init__.py), [`_version.py`](../../src/hullguard/_version.py), [`__main__.py`](../../src/hullguard/__main__.py), [`models.py`](../../src/hullguard/models.py), [`config.py`](../../src/hullguard/config.py), [`config_ui.py`](../../src/hullguard/config_ui.py), [`parser.py`](../../src/hullguard/parser.py), [`analyzer.py`](../../src/hullguard/analyzer.py), [`solver.py`](../../src/hullguard/solver.py), [`rewriter.py`](../../src/hullguard/rewriter.py), [`pipeline.py`](../../src/hullguard/pipeline.py), [`inspector.py`](../../src/hullguard/inspector.py), [`cli.py`](../../src/hullguard/cli.py)) import **only the Python `>=3.12` standard library** and have zero dependency on `orca` (with [`py.typed`](../../src/hullguard/py.typed) marking PEP 561 typed distribution). Only [`orca_plugin.py`](../../src/hullguard/orca_plugin.py) imports `orca`.
 
 ```mermaid
 flowchart LR
-    CLI["cli.py (Standalone CLI / Post-Proc Hook)"] --> Pipe["pipeline.py (Streaming Atomic I/O)"]
+    CLI["cli.py / __main__.py (Standalone CLI / Post-Proc Hook)"] --> Pipe["pipeline.py (Streaming Atomic I/O)"]
+    CLI --> Insp["inspector.py (Read-Only Inspector)"]
     Host["orca_plugin.py (OrcaSlicer 2.5+ Adapter)"] --> Pipe
     Host --> UI["config_ui.py + assets/config_ui.html"]
     Pipe --> P1["analyzer.py (Pass 1 Stream)"]
+    Insp --> P1
     P1 --> Lex["parser.py (Dialect-Safe Lexer)"]
     P1 --> Det["solver.py (Transitions & Flow Multipliers)"]
+    Insp --> Det
     Det --> P2["rewriter.py (Pass 2 Stream)"]
     P2 --> Lex
     Cfg["config.py + models.py"] --> P1
     Cfg --> Det
     Cfg --> P2
     Cfg --> Pipe
+    Cfg --> Insp
     Cfg --> UI
 ```
 
@@ -294,19 +298,23 @@ Define `flow_active = cfg.solid_flow_mult < 1.0 and len(layer_flow_mults) > 0` (
 
 - **Core Public APIs ([`src/hullguard/__init__.py`](../../src/hullguard/__init__.py)):**
   - [`config.migrate_config(raw: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]`](../../src/hullguard/config.py)
-  - [`config_ui.render_config_ui() -> str`](../../src/hullguard/config_ui.py)
+  - [`config_ui.render_config_ui(*, template_path: Path | None = None) -> str`](../../src/hullguard/config_ui.py)
   - [`parser.parse_line(line: str) -> ParsedLine`](../../src/hullguard/parser.py)
   - [`analyzer.analyze_stream(lines: Iterable[str], cfg: HullGuardConfig) -> tuple[list[LayerStats], str | None]`](../../src/hullguard/analyzer.py) (second element is skip reason if `M200` detected)
   - [`solver.partition_z_segments(stats: Sequence[LayerStats]) -> list[list[LayerStats]]`](../../src/hullguard/solver.py)
+  - [`solver.diagnose_layer_flow_multipliers(stats: Sequence[LayerStats], cfg: HullGuardConfig) -> tuple[dict[int, float], dict[int, str]]`](../../src/hullguard/solver.py)
   - [`solver.compute_layer_flow_multipliers(stats: Sequence[LayerStats], cfg: HullGuardConfig) -> dict[int, float]`](../../src/hullguard/solver.py)
   - [`solver.detect_transition_layers(stats: Sequence[LayerStats], cfg: HullGuardConfig) -> set[int]`](../../src/hullguard/solver.py)
   - [`rewriter.rewrite_stream(lines: Iterable[str], layer_stats: Sequence[LayerStats], flagged_layers: set[int] | Mapping[int, float], cfg: HullGuardConfig, version: str, line_ending: str = "\n", counters: RewriteCounters | None = None) -> Iterator[str]`](../../src/hullguard/rewriter.py)
   - [`pipeline.process_gcode_file(path: Path, cfg: HullGuardConfig, output_path: Path | None = None) -> PipelineResult`](../../src/hullguard/pipeline.py) (when `output_path` is provided and status is `SKIPPED`, copies `path` verbatim to `output_path`; when `output_path is None`, performs atomic sibling temp-file replacement in place only on `APPLIED`).
-- **Standalone CLI (`python -m hullguard.cli`, [`cli.py`](../../src/hullguard/cli.py)):**
-  - Input modes (mutually exclusive): either positional `<gcode_path>` (implies `--in-place`, compatible with OrcaSlicer standard post-processing scripts) **or** `--in <input.gcode>` paired with either `--out <output.gcode>` or `--in-place`.
-  - Optional flags: `--config <json_path>`, `--solid-flow-mult <float>`, `--verify-idempotent` (re-runs `process_gcode_file()` in place on the produced output file and asserts `PipelineStatus.SKIPPED` + byte-for-byte identity).
-  - Exit codes: `0` on `APPLIED` or `SKIPPED`, `1` on recoverable input/config error, `2` on CLI argument error.
-- **Version Source of Truth:** `hullguard.__version__ = "0.0.3"` in [`__init__.py`](../../src/hullguard/__init__.py) aligned with `[project].version` in [`pyproject.toml`](../../pyproject.toml).
+  - [`inspector.inspect_gcode_file(path: Path | str, cfg: HullGuardConfig, *, threemf_path: Path | str | None = None) -> InspectionReport`](../../src/hullguard/inspector.py), [`inspector.read_3mf_settings(path: Path | str) -> tuple[dict[str, Any], str | None]`](../../src/hullguard/inspector.py), and [`inspector.format_inspection_report(report: InspectionReport, *, all_layers: bool = False) -> str`](../../src/hullguard/inspector.py) (returning `InspectionReport` and `LayerDiagnostic` records).
+- **Standalone CLI (`prog="hullguard"`, `python -m hullguard` via [`__main__.py`](../../src/hullguard/__main__.py), `python -m hullguard.cli`, [`cli.py`](../../src/hullguard/cli.py)):**
+  - Version flag: `-V` / `--version` (`%(prog)s <__version__>`).
+  - Input modes (mutually exclusive): either positional `<gcode_path>` (implies `--in-place` in processing mode, compatible with OrcaSlicer standard post-processing scripts) **or** `--in <input.gcode>` paired with either `--out <output.gcode>` or `--in-place` (or `--inspect`).
+  - Processing flags: `--config <json_path>`, `--solid-flow-mult <float>`, `--verify-idempotent` (re-runs `process_gcode_file()` in place on the produced output file and asserts `PipelineStatus.SKIPPED` + byte-for-byte identity).
+  - Read-only inspection flags: `--inspect` (analyze input G-code without modifying any file), `--3mf <archive.3mf>` (include extracted OrcaSlicer settings in `--inspect` output), `--all-layers` (include every layer rather than transition neighborhoods only), and `--json` (emit machine-readable JSON).
+  - Exit codes: `0` on `APPLIED`, `SKIPPED`, or successful `--inspect`; `1` on recoverable input/config error; `2` on CLI argument error.
+- **Version Source of Truth:** `__version__ = "0.0.4"` in [`src/hullguard/_version.py`](../../src/hullguard/_version.py), read dynamically by [`pyproject.toml`](../../pyproject.toml) (`dynamic = ["version"]` via `[tool.hatch.version]`), re-exported by [`__init__.py`](../../src/hullguard/__init__.py), and imported directly from `hullguard._version` in [`pipeline.py`](../../src/hullguard/pipeline.py) and [`cli.py`](../../src/hullguard/cli.py).
 
 ---
 
@@ -339,11 +347,11 @@ Execute in strict sequential order. Each slice must pass its deterministic verif
 
 | Slice | Goal & Scope | Target Repo File Paths | Deterministic Verification Command |
 | --- | --- | --- | --- |
-| **Slice 1: Project Scaffold, Core Schemas & Config Validation** | Bootstrap `pyproject.toml` (`[build-system]`, `pythonpath = ["src"]`, `dev` extras), `HullGuardConfig` (including `from_mapping`/`to_dict`/`config_hash` + `ValueError`/`isfinite`/non-`bool`/disjointness validation), and `models.py` (`LayerStats`, `RewriteState`, `ExtrusionMode`, `PipelineResult`). | `Create` [`pyproject.toml`](../../pyproject.toml)<br>`Create` [`src/hullguard/__init__.py`](../../src/hullguard/__init__.py)<br>`Create` [`src/hullguard/models.py`](../../src/hullguard/models.py)<br>`Create` [`src/hullguard/config.py`](../../src/hullguard/config.py)<br>`Create` [`tests/test_config.py`](../../tests/test_config.py) | `pytest -q tests/test_config.py` |
+| **Slice 1: Project Scaffold, Core Schemas & Config Validation** | Bootstrap `pyproject.toml` (`[build-system]`, `dynamic = ["version"]`, `pythonpath = ["src"]`, `[dependency-groups]`), [`src/hullguard/_version.py`](../../src/hullguard/_version.py), `py.typed`, `HullGuardConfig` (including `from_mapping`/`to_dict`/`config_hash` + `ValueError`/`isfinite`/non-`bool`/disjointness validation), and `models.py` (`LayerStats`, `RewriteState`, `ExtrusionMode`, `PipelineResult`). | `Create` [`pyproject.toml`](../../pyproject.toml)<br>`Create` [`src/hullguard/__init__.py`](../../src/hullguard/__init__.py)<br>`Create` [`src/hullguard/_version.py`](../../src/hullguard/_version.py)<br>`Create` [`src/hullguard/py.typed`](../../src/hullguard/py.typed)<br>`Create` [`src/hullguard/models.py`](../../src/hullguard/models.py)<br>`Create` [`src/hullguard/config.py`](../../src/hullguard/config.py)<br>`Create` [`tests/test_config.py`](../../tests/test_config.py) | `pytest -q tests/test_config.py` |
 | **Slice 2: Dialect-Safe Lexer & Streaming Pass-1 Analyzer** | Implement comment-safe lexer (`G0`–`G3`, `G90`/`G91`, `G92`, `M82`/`M83`, `M200`, primary-opcode `T<n>`, leading-dot floats, zero-padded opcodes, both Klipper/Marlin and Bambu comment dialects, bracketed wipe tracking, thumbnail fast-skip) and streaming `analyze_stream()` with header state init and stationary-XY exclusion. | `Create` [`src/hullguard/parser.py`](../../src/hullguard/parser.py)<br>`Create` [`src/hullguard/analyzer.py`](../../src/hullguard/analyzer.py)<br>`Create` [`tests/fixtures/benchy_klipper.gcode`](../../tests/fixtures/benchy_klipper.gcode)<br>`Create` [`tests/fixtures/benchy_bambu.gcode`](../../tests/fixtures/benchy_bambu.gcode)<br>`Create` [`tests/test_analyzer.py`](../../tests/test_analyzer.py) | `pytest -q tests/test_analyzer.py` |
 | **Slice 3: Z-Segmenter & Transition Flow Solver** | Implement `partition_z_segments()`, directional sparse-to-solid `compute_layer_flow_multipliers()` / `detect_transition_layers()` (2-layer bridge & `infill_combination` lookback, bottom-shell exclusion, non-cascading `propagate_layers`, `Internal Bridge` relief, graduated linear flow decay, top-surface backing protection). | `Create` [`src/hullguard/solver.py`](../../src/hullguard/solver.py)<br>`Create` [`tests/test_solver.py`](../../tests/test_solver.py) | `pytest -q tests/test_solver.py` |
 | **Slice 4: Streaming Pass-2 Rewriter (`M82`/`M83`, `G92`)** | Implement streaming `rewrite_stream()` with header-bounded sentinel placement, debug comments, `local_g92` & `offset_propagate` `M82` modes, retraction `E` preservation, `G2`/`G3` arcs, `-0.0` normalization, per-layer flow scaling, wipe bracketing, and zero feedrate mutation. | `Create` [`src/hullguard/rewriter.py`](../../src/hullguard/rewriter.py)<br>`Create` [`tests/test_rewriter.py`](../../tests/test_rewriter.py) | `pytest -q tests/test_rewriter.py` |
-| **Slice 5: End-to-End Streaming Pipeline, Atomic I/O & Standalone CLI** | Wire `process_gcode_file()` with `.bgcode` check, header sentinel scan, sibling `NamedTemporaryFile` atomic replace + `finally` cleanup, zero-change skip, and cross-platform `hullguard.cli` (positional `<gcode_path>` or `--in`/`--out`/`--in-place`, `--verify-idempotent`). | `Create` [`src/hullguard/pipeline.py`](../../src/hullguard/pipeline.py)<br>`Create` [`src/hullguard/cli.py`](../../src/hullguard/cli.py)<br>`Create` [`tests/test_pipeline_e2e.py`](../../tests/test_pipeline_e2e.py) | `pytest -q tests/test_pipeline_e2e.py && PYTHONPATH=src python -c "import subprocess, sys, tempfile, pathlib; p = pathlib.Path(tempfile.mkdtemp()) / 'out.gcode'; subprocess.run([sys.executable, '-m', 'hullguard.cli', '--in', 'tests/fixtures/benchy_klipper.gcode', '--out', str(p), '--verify-idempotent'], check=True)"` |
+| **Slice 5: End-to-End Streaming Pipeline, Atomic I/O, Inspector & Standalone CLI** | Wire `process_gcode_file()` with `.bgcode` check, header sentinel scan, sibling `NamedTemporaryFile` atomic replace + `finally` cleanup, zero-change skip; implement read-only [`inspector.py`](../../src/hullguard/inspector.py) (`inspect_gcode_file`, `read_3mf_settings`, `format_inspection_report`); and cross-platform `hullguard` / `python -m hullguard` / `hullguard.cli` (`-V`/`--version`, positional `<gcode_path>` or `--in`/`--out`/`--in-place`, `--verify-idempotent`, `--inspect`, `--3mf`, `--all-layers`, `--json`). | `Create` [`src/hullguard/pipeline.py`](../../src/hullguard/pipeline.py)<br>`Create` [`src/hullguard/inspector.py`](../../src/hullguard/inspector.py)<br>`Create` [`src/hullguard/cli.py`](../../src/hullguard/cli.py)<br>`Create` [`src/hullguard/__main__.py`](../../src/hullguard/__main__.py)<br>`Create` [`tests/test_pipeline_e2e.py`](../../tests/test_pipeline_e2e.py) | `pytest -q tests/test_pipeline_e2e.py && PYTHONPATH=src python -c "import subprocess, sys, tempfile, pathlib; p = pathlib.Path(tempfile.mkdtemp()) / 'out.gcode'; subprocess.run([sys.executable, '-m', 'hullguard', '--in', 'tests/fixtures/benchy_klipper.gcode', '--out', str(p), '--verify-idempotent'], check=True)"` |
 | **Slice 6: OrcaSlicer Plugin Adapter & Wheel Packaging** | Implement `@orca.plugin` `HullGuardPlugin(orca.base)` and `HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase)` (`get_name`, `get_default_config`, `get_config`, `has_config_ui`, `get_config_ui`, `execute`), mockable `orca` host bridge tests, and final OrcaSlicer wheel metadata in `pyproject.toml`. | `Create` [`src/hullguard/orca_plugin.py`](../../src/hullguard/orca_plugin.py)<br>`Modify` [`src/hullguard/__init__.py`](../../src/hullguard/__init__.py)<br>`Modify` [`pyproject.toml`](../../pyproject.toml)<br>`Create` [`tests/test_orca_plugin.py`](../../tests/test_orca_plugin.py) | `pytest -q tests/ && python -m build --wheel` |
 
 ---
@@ -375,7 +383,7 @@ Before tagging `v1.0.0`, slice a standard 3DBenchy (`0.20 mm` layer height, `15%
 
 ### 7.1 Wheel Packaging Contract ([`pyproject.toml`](../../pyproject.toml))
 
-- **Build Backend:** `[build-system] requires = ["hatchling>=1.24"]`, `build-backend = "hatchling.build"` (build-time only; zero runtime dependencies in `[project].dependencies = []`, with `pytest` and `build` declared in `[project.optional-dependencies] dev`).
+- **Build Backend:** `[build-system] requires = ["hatchling>=1.24"]`, `build-backend = "hatchling.build"` (build-time only; zero runtime dependencies in `[project].dependencies = []`, with PEP 735 `[dependency-groups]` declaring `dev = ["pytest>=8.0", "pytest-cov>=6.0", "build>=1.2", "ruff>=0.8", "mypy>=1.14"]` and `ui = ["playwright>=1.50"]`, plus `dynamic = ["version"]` via `[tool.hatch.version]` pointing to [`src/hullguard/_version.py`](../../src/hullguard/_version.py), Trove `classifiers`, and PEP 561 [`src/hullguard/py.typed`](../../src/hullguard/py.typed)).
 - **OrcaSlicer Wheel Discovery & Layout:** Expose `HullGuardPlugin` at package top level ([`src/hullguard/__init__.py`](../../src/hullguard/__init__.py) guarded with `try/except ImportError` so headless CLI/test imports succeed without the `orca` host module). Standard `[project]` fields (`name`, `version`, `description`, `authors`, `requires-python = ">=3.12"`, `dependencies = []`) populate `.dist-info/METADATA`, which OrcaSlicer's `PluginCatalog` reads directly. Sideloaded wheels are placed individually inside `data_dir()/orca_plugins/HullGuard/hullguard-<version>-py3-none-any.whl` per [SoftFever/OrcaSlicer#14530](https://github.com/SoftFever/OrcaSlicer/pull/14530).
 
 ### 7.2 Operational Risks & Mitigations

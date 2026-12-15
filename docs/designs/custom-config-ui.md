@@ -1,7 +1,7 @@
 # HullGuard Custom HTML Configuration UI Page
 
 - **Author:** Garrick Cheung
-- **Status:** Proposed (Post-EGM Review)
+- **Status:** Implemented
 - **Date:** 2026-12-10
 
 ---
@@ -102,7 +102,7 @@ flowchart LR
     end
 
     Dialog -- "loads HTML" --> HookUI --> UIMod
-    UIMod -- "__file__-relative read" --> Asset
+    UIMod -- "importlib.resources read" --> Asset
     UIMod -- "validation bounds & defaults" --> Cfg
     Dialog -- "getConfig / saveConfig / restoreDefaults / onConfig / onTheme" --> Bridge
     Worker --> HookExec -- "migrate_config() + from_mapping()" --> Cfg
@@ -135,7 +135,7 @@ flowchart LR
   - `fields`: ordered list of 13 field dicts with list-serialized `default` and `choices` (`[{"value": ..., "label": ...}]` for enums), bounds (`min_val`, `max_val`, `step`), `allow_empty`, `tier`, `group`, `label`, `description`, and `caution`.
   - `cross_field_rules`: `[{"rule": "disjoint_casefold", "fields": ["target_solid_types", "excluded_surface_types"]}]`.
   - `deprecated_keys`: sorted list of `DEPRECATED_CONFIG_KEYS`.
-- **Resource Loading & Escaping:** `render_config_ui() -> str` loads `Path(__file__).resolve().parent / "assets" / "config_ui.html"` (matching OrcaSlicer's `__whl_extracted__/` wheel layout guidance in `packaging.md`), serializes `build_ui_schema()` with `json.dumps(...)`, escapes `<`, `>`, and `&` (`\u003c`, `\u003e`, `\u0026`), and replaces the `__HULLGUARD_SCHEMA_JSON__` placeholder inside `<script type="application/json" id="hullguard-schema">`.
+- **Resource Loading & Escaping:** `render_config_ui(*, template_path: Path | None = None) -> str` reads the bundled template via `importlib.resources.files("hullguard").joinpath("assets/config_ui.html").read_text(encoding="utf-8")` cached in `_read_bundled_template()` with `@functools.lru_cache(maxsize=1)` (and accepts an optional keyword-only `template_path` override for tests), serializes `build_ui_schema()` with `json.dumps(...)`, escapes `<`, `>`, and `&` (`\u003c`, `\u003e`, `\u0026`), and replaces the `__HULLGUARD_SCHEMA_JSON__` placeholder inside `<script type="application/json" id="hullguard-schema">`.
 - **Packaging Guarantee:** [`pyproject.toml`](../../pyproject.toml) sets `[tool.hatch.build.targets.wheel] packages = ["src/hullguard"]`, bundling `assets/config_ui.html` inside the wheel. [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) verifies `hullguard.render_config_ui()` succeeds from the freshly installed `.whl` on Linux, macOS, and Windows.
 
 ### 4. Client-Side Bridge, Validation Parity, Host Theming & UX Safeguards (`config_ui.html`)
@@ -158,12 +158,15 @@ flowchart LR
   - **Cross-Field Disjointness:** Live case-insensitive intersection check (`.toLowerCase()` matching OrcaSlicer's ASCII feature names) between `target_solid_types` and `excluded_surface_types`, flagging both inputs with the conflicting entry names.
   - **Save Button Gating:** Disabled whenever `readOnly === true` or any field/cross-field/schema error is active.
 - **Layout, Safeguards & Accessibility:**
+  - Header renders the embedded HullGuard vector brand icon (`.hg-header-brand`, `.hg-brand-icon` inline SVG) styled with theme-aware `--hg-brand-upper` / `--hg-brand-lower` tokens.
+  - Every field row renders a uniform green `default: <value>` badge immediately beside the monospace field key badge (`.hg-default-badge`, styled with `--hg-default-badge-bg` / `--hg-default-badge-border` / `--hg-default-badge-fg`, added in [#22](https://github.com/GCheung55/HullGuard/issues/22)).
+  - `m82_resync_mode` renders inside a `.hg-select-wrap` container with a custom SVG chevron (`.hg-select-chevron`) and progressive-enhancement `appearance: base-select` (`::picker(select)`, `::checkmark`) styling so light and dark dropdown menus match the host theme consistently.
   - Top status notice whenever `enabled === false` or `solid_flow_mult === 1.0`.
   - Collapsed `<details>` **Advanced** block showing a `"N customized"` pill when Advanced values differ from defaults, an `"N errors"` badge when any Advanced field is invalid, and auto-expansion if a loaded config contains an Advanced error.
   - **Expert / Caution** subsection inside **Advanced** visually highlighting `target_solid_types` and `excluded_surface_types` with the caution notice.
   - Standard accessibility attributes: explicit `<label for>`, `aria-describedby` linking descriptions/errors, `aria-invalid="true"` on invalid controls, and `aria-live="polite"` on status/error banners.
 - **Host-Synced Dark/Light Theming (Zero `localStorage`):**
-  - Style controls using OrcaSlicer's injected CSS variables with built-in light fallbacks: `var(--orca-bg, #ffffff)`, `var(--orca-fg, #1f2328)`, `var(--orca-muted, #57606a)`, `var(--orca-border, #d0d7de)`, `var(--orca-accent, #00ae42)`, `var(--orca-accent-fg, #ffffff)`, `var(--orca-font, system-ui, sans-serif)`.
+  - Style controls using OrcaSlicer's injected CSS variables with stone + teal light/dark fallbacks: `var(--orca-bg, #ffffff)`, `var(--orca-fg, #0c0a09)`, `var(--orca-muted, #79716b)`, `var(--orca-border, #e7e5e4)`, `var(--orca-accent, #00786f)`, `var(--orca-accent-fg, #f0fdfa)`, `var(--orca-font, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif)` (with dark-mode equivalents in `html[data-orca-theme="dark"]` and `@media (prefers-color-scheme: dark)`).
   - Use `html[data-orca-theme="dark"]` for semantic error/warning surface tints in OrcaSlicer (automatically updated live via `orca-host-theme-vars` and `onTheme(cb)`), with `@media (prefers-color-scheme: dark)` fallback only when `data-orca-theme` is unset (standalone browser preview). No `localStorage` access or manual theme switcher is needed.
 
 ## Alternatives Considered
@@ -196,7 +199,7 @@ flowchart LR
 
 - **Pros:** Guarantees packaging inside every wheel or zipapp without loading a separate `.html` file.
 - **Cons:** Loses native editor syntax highlighting, linting, and formatting for HTML/CSS/JS and increases escaping mistakes in embedded JavaScript strings/regexes.
-- **Reason for Rejection:** Package as a static asset (`src/hullguard/assets/config_ui.html`) loaded relative to `__file__` (matching OrcaSlicer's `packaging.md` recommendation) and verified in the CI wheel install step.
+- **Reason for Rejection:** Package as a static asset (`src/hullguard/assets/config_ui.html`) loaded via `importlib.resources` (cached with `@functools.lru_cache(maxsize=1)`) and verified in the CI wheel install step.
 
 ### Alternative F: Allow Saving Invalid Values With a Soft Warning
 
@@ -241,7 +244,7 @@ flowchart LR
   - Embed `<script type="application/json" id="hullguard-schema">__HULLGUARD_SCHEMA_JSON__</script>` as the schema source and validate that all field `kind` and `cross_field_rules` types are supported (fail-closed if unknown).
   - Implement OrcaSlicer's `window.orca` bridge consumer (`getConfig`, `saveConfig(obj)`, `restoreDefaults()`, `getContext()`, `onConfig(cb)`, `onTheme(cb)`), plus an in-memory standalone mock with `"Standalone Preview Mode"` pill when `typeof window.orca === "undefined"`.
   - On `onConfig(cfg)` / load: merge partial objects over defaults, fold `enable_flow_attenuation === false` into `enabled = false`, strip deprecated/unrecognized keys (marking dirty + showing stripped-key banner), safely detect wrong JSON field types (auto-expanding **Advanced** with inline error instead of throwing/coercing), and apply `context.readOnly` disabling when true.
-  - Render Primary controls (`enabled`, `solid_flow_mult` synced slider + `inputmode="decimal"` text input with live relief %, `propagate_layers` `inputmode="numeric"` text input) and collapsed `<details>` **Advanced** section grouped into *Flow & Resync*, *Detection Thresholds*, *Diagnostics*, and *Expert / Caution* (`target_solid_types`, `excluded_surface_types` with caution notice), displaying `"N customized"` and `"N errors"` badges.
+  - Render the header brand mark (`.hg-header-brand`, `.hg-brand-icon` SVG with `--hg-brand-upper`/`--hg-brand-lower`), Primary controls (`enabled`, `solid_flow_mult` synced slider + `inputmode="decimal"` text input with live relief %, `propagate_layers` `inputmode="numeric"` text input), uniform green `default: <value>` badges (`.hg-default-badge`) next to every field key, and a collapsed `<details>` **Advanced** section grouped into *Flow & Resync* (including custom `.hg-select-wrap` / `.hg-select-chevron` + `appearance: base-select` styling for `m82_resync_mode`), *Detection Thresholds*, *Diagnostics*, and *Expert / Caution* (`target_solid_types`, `excluded_surface_types` with caution notice), displaying `"N customized"` and `"N errors"` badges.
   - Implement live validation parity (reject empty numeric strings, strict `^[+-]?\d+$` for `int`, finite inclusive bounds for `float`, `.map(s => s.trim()).filter(Boolean)` for `str_list`, non-empty `target_solid_types`, live case-insensitive disjointness flagging both inputs), disabling **Save** while invalid, read-only, or in-flight, and surfacing inline save errors on throw.
   - Implement top disabled-state notice (`enabled === false` or `solid_flow_mult === 1.0`), scope-aware **Restore Defaults** (in-memory reset + inline **Undo** dismissed on any subsequent edit) vs. **Reset Preset Override** (`window.orca.restoreDefaults()`, disabled when `!hasPresetOverride`), ARIA attributes (`<label for>`, `aria-describedby`, `aria-invalid`, `aria-live="polite"`), XSS-safe DOM updates (`textContent` / `.value`), and styling via `--orca-bg`, `--orca-fg`, `--orca-muted`, `--orca-border`, `--orca-accent`, `--orca-accent-fg`, `--orca-font`, and `html[data-orca-theme="dark"]` (with `@media (prefers-color-scheme: dark)` fallback only when `data-orca-theme` is unset).
 
@@ -251,7 +254,7 @@ flowchart LR
 - **Proposed Changes:**
   - Define `UI_FIELD_META` mapping all 13 field names to presentation metadata (`tier`, `group`, `label`, `description`, `caution`, `step`, and human-readable `choice_labels` for `m82_resync_mode`).
   - Implement `build_ui_schema() -> dict[str, Any]` merging `config_validation_metadata()` with `UI_FIELD_META` under `schema_version: 1` (integer) with list-serialized defaults and choices.
-  - Implement `render_config_ui() -> str` loading `Path(__file__).resolve().parent / "assets" / "config_ui.html"`, serializing `build_ui_schema()` via `json.dumps(...)`, escaping `<`, `>`, and `&` as `\u003c`, `\u003e`, and `\u0026`, and replacing `__HULLGUARD_SCHEMA_JSON__` (raising `RuntimeError` if placeholder is missing).
+  - Implement `_read_bundled_template()` (decorated with `@functools.lru_cache(maxsize=1)`) using `importlib.resources.files("hullguard").joinpath("assets/config_ui.html").read_text(encoding="utf-8")`, and `render_config_ui(*, template_path: Path | None = None) -> str` loading the bundled asset by default (or `template_path` when supplied in tests), serializing `build_ui_schema()` via `json.dumps(...)`, escaping `<`, `>`, and `&` as `\u003c`, `\u003e`, and `\u0026`, and replacing `__HULLGUARD_SCHEMA_JSON__` (raising `RuntimeError` if placeholder is missing).
 
 #### 4. [`src/hullguard/orca_plugin.py`](../../src/hullguard/orca_plugin.py) (Modify)
 
@@ -274,14 +277,16 @@ flowchart LR
 - **Proposed Changes:**
   - Export `migrate_config` and `render_config_ui` in `__all__` (keeping internal validation/UI metadata helpers module-scoped in `hullguard.config` and `hullguard.config_ui`).
 
-#### 7. [`tests/test_config.py`](../../tests/test_config.py), `tests/test_config_ui.py` (Create), [`tests/test_orca_plugin.py`](../../tests/test_orca_plugin.py), [`tests/test_pipeline_e2e.py`](../../tests/test_pipeline_e2e.py) (Modify)
+#### 7. [`tests/test_config.py`](../../tests/test_config.py), [`tests/test_config_ui.py`](../../tests/test_config_ui.py), [`tests/test_config_ui_browser.py`](../../tests/test_config_ui_browser.py), [`scripts/preview_config_ui.py`](../../scripts/preview_config_ui.py), [`tests/test_orca_plugin.py`](../../tests/test_orca_plugin.py), [`tests/test_pipeline_e2e.py`](../../tests/test_pipeline_e2e.py)
 
-- **Type / Scope:** Unit, isolation, migration, HTML/schema, and CLI tests.
+- **Type / Scope:** Unit, isolation, migration, HTML/schema, Playwright behavioral, preview CLI, and E2E tests.
 - **Proposed Changes:**
   - [`tests/test_config.py`](../../tests/test_config.py): remove `enable_flow_attenuation` assertions; test `config_validation_metadata()` and `migrate_config()` (including semantic fold `{"enabled": True, "enable_flow_attenuation": False}` → `{"enabled": False}`, dropping all 6 `DEPRECATED_CONFIG_KEYS`, and keeping `from_mapping()` fail-closed on unrecognized keys).
-  - `tests/test_config_ui.py` (Create): assert `UI_FIELD_META` keys match `dataclasses.fields(HullGuardConfig)` 1:1; verify `build_ui_schema()` JSON round-trip and `schema_version == 1`; verify `render_config_ui()` loads `assets/config_ui.html`, embeds valid JSON, escapes `<`/`>`/`&` as `\u003c`/`\u003e`/`\u0026`, contains zero `http://`/`https://` or protocol-relative HTML/CSS URL attributes (`(?:src|href|action)\s*=\s*["']\s*//` or `url\(\s*['"]?//`), and references `--orca-bg`/`--orca-fg`.
+  - [`tests/test_config_ui.py`](../../tests/test_config_ui.py): assert `UI_FIELD_META` keys match `dataclasses.fields(HullGuardConfig)` 1:1; verify `build_ui_schema()` JSON round-trip and `schema_version == 1`; verify `render_config_ui()` loads `assets/config_ui.html`, embeds valid JSON, escapes `<`/`>`/`&` as `\u003c`/`\u003e`/`\u0026`, contains zero `http://`/`https://` or protocol-relative HTML/CSS URLs, and references `--orca-bg`/`--orca-fg`.
+  - [`tests/test_config_ui_browser.py`](../../tests/test_config_ui_browser.py): Playwright Chromium behavioral tests (`@pytest.mark.browser`, executed in the `ui-browser-tests` CI job) verifying live switches, `solid_flow_mult` slider/text sync, `default: <value>` badges, validation error banners and disabled Save gating, `Restore Defaults` + `Undo`, `Reset Preset Override`, read-only preset locking, light/dark themes, and `m82_resync_mode` selection.
+  - [`scripts/preview_config_ui.py`](../../scripts/preview_config_ui.py): standalone browser preview launcher exposing `build_preview_html()` and CLI options (`--config`, `--scope`, `--read-only`, `--has-preset-override`, `--theme`, `--out`, `--no-open`).
   - [`tests/test_orca_plugin.py`](../../tests/test_orca_plugin.py): add `"hullguard.config_ui"` to `test_headless_isolation_without_orca()`; replace the removed `defaults["enable_flow_attenuation"]` assertion with `defaults["enabled"] is True`; assert `cap.has_config_ui() is True` and `"hullguard-schema" in cap.get_config_ui()`; test `_load_config()` migrating `v0.0.2`/`v0.0.3` configs (including `enable_flow_attenuation: False` → `SKIPPED`) while returning `RecoverableError` on unrecognized keys.
-  - [`tests/test_pipeline_e2e.py`](../../tests/test_pipeline_e2e.py): add test verifying CLI `--config` migrates legacy `enable_flow_attenuation` / `enable_speed_smoothing` keys with a `stderr` notice, and update stale comment on line 119.
+  - [`tests/test_pipeline_e2e.py`](../../tests/test_pipeline_e2e.py): verify CLI `--config` migrates legacy `enable_flow_attenuation` / `enable_speed_smoothing` keys with a `stderr` notice.
 
 #### 8. [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) and [`docs/designs/initial-spec.md`](./initial-spec.md) (Modify)
 
@@ -292,7 +297,8 @@ flowchart LR
 
 ### Verification Plan
 
-- **Unit & Integration Tests:** Run `.venv/bin/python scripts/dev.py test` (runs `pytest -q tests/` + CLI `--verify-idempotent` smoke test); all existing and new tests must pass with 0 failures.
+- **Unit, Behavioral & Integration Tests:** Run `.venv/bin/python scripts/dev.py test` (runs `pytest` + CLI `--verify-idempotent` smoke test) and `.venv/bin/python -m pytest -v tests/test_config_ui_browser.py` (Playwright Chromium suite in `ui-browser-tests`); all tests must pass with 0 failures.
+- **Browser Preview Helper:** Render and inspect offline states locally via `.venv/bin/python scripts/preview_config_ui.py --no-open --out <path.html>` (using `--config`, `--scope`, `--read-only`, `--has-preset-override`, `--theme`).
 - **Wheel Asset Packaging:** Run `.venv/bin/python scripts/dev.py build` and verify in an isolated temporary venv (`uv pip install --python <venv_python> --no-deps --offline dist/hullguard-<ver>-py3-none-any.whl`) that `import hullguard; assert "hullguard-schema" in hullguard.render_config_ui()` succeeds outside the repo without `orca`.
 - **Static Offline & Escaping Check:** Automated assertions in `tests/test_config_ui.py` verifying zero external/protocol-relative HTML/CSS URLs, proper `\u003c`/`\u003e`/`\u0026` escaping, and 1:1 `UI_FIELD_META` field parity.
 - **Manual Visual & Host Verification:**
