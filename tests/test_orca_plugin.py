@@ -140,7 +140,7 @@ def test_plugin_registration_and_top_level_exports(
 
     cap = cap_cls()
     name = cap.get_name()
-    assert name == "HullGuard"
+    assert name == "HullGuard - Post Processor"
     assert ";" not in name
 
     defaults = cap.get_default_config()

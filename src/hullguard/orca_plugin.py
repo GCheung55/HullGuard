@@ -19,7 +19,7 @@ class HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase):
 
     def get_name(self) -> str:
         """Return manifest-safe capability name (must omit ';')."""
-        return "HullGuard"
+        return "HullGuard - Post Processor"
 
     def get_default_config(self) -> dict[str, Any]:
         """Return JSON-serializable default configuration dictionary."""

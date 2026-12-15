@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Ruff linting/formatting, mypy static type checking, `lint-and-typecheck` CI job, PEP 561 [`src/hullguard/py.typed`](src/hullguard/py.typed) marker, and [`.pre-commit-config.yaml`](.pre-commit-config.yaml) ([#32](https://github.com/GCheung55/HullGuard/issues/32)).
 
 ### Changed
+- Updated package metadata `name` in `pyproject.toml` to `HullGuard` and updated `HullGuardCapability.get_name()` to `"HullGuard - Post Processor"` for clearer display in OrcaSlicer's Slicing Pipeline Plugin selector.
 - Decoupled [`.github/workflows/release.yml`](.github/workflows/release.yml) to publish Draft GitHub Releases so GitHub-only pre-releases can skip OrcaCloud distribution ([#21](https://github.com/GCheung55/HullGuard/issues/21)).
 - Added Python `3.14` to the CI test matrix and upgraded GitHub Actions workflows to Node 24 runtimes ([#35](https://github.com/GCheung55/HullGuard/issues/35)).
 - Modernized packaging with single-source dynamic versioning in [`src/hullguard/_version.py`](src/hullguard/_version.py), `importlib.resources` template loading in [`src/hullguard/config_ui.py`](src/hullguard/config_ui.py), PEP 735 `[dependency-groups]`, and Trove `classifiers` in `pyproject.toml` ([#33](https://github.com/GCheung55/HullGuard/issues/33)).
