@@ -111,7 +111,7 @@ The tonal balance pairs high-contrast warm stone neutrals (**Pure Canvas White**
 
 ## 2. Color Palette & Roles
 
-All colors below are converted directly from the OKLCH custom properties declared in [`globals.css`](globals.css). Because HullGuard runs offline inside OrcaSlicer's WebView, `--orca-*` host variables override matching base/accent surfaces when injected by OrcaSlicer while retaining these exact shadcn tokens as fallbacks and status colors.
+All colors below are converted directly from the OKLCH custom properties declared in [`globals.css`](globals.css) (a reference-only token sheet not imported at runtime). Because HullGuard runs offline inside OrcaSlicer's WebView, [`config_ui.html`](../../src/hullguard/assets/config_ui.html) inlines static `--hg-*` hex/`rgba` equivalents and lets `--orca-*` host variables override matching base/accent surfaces when injected by OrcaSlicer while retaining these exact shadcn tokens as fallbacks and status colors.
 
 ### Primary Foundation
 
@@ -152,7 +152,7 @@ The `--chart-1` through `--chart-5` warm amber-to-copper scale from `globals.css
 | **Solar Amber Highlight** | `#ffd230` | `--chart-1` (`oklch(0.879 0.169 91.605)`) | Amber caution background wash (at 12% opacity) behind stripped-key / inactive notices |
 | **Signal Amber** | `#fe9a00` | `--chart-2` (`oklch(0.769 0.188 70.08)`) | Left accent rule (`3px solid`) on migration banner and `"Standalone Preview Mode"` pill border |
 | **Burnished Copper** | `#e17100` | `--chart-3` (`oklch(0.666 0.179 58.318)`) | Left accent border (`3px solid`) on **Expert / Caution** feature-type container (`target_solid_types`, `excluded_surface_types`) |
-| **Rust Ochre Ink** | `#bb4d00` | `--chart-4` (`oklch(0.555 0.163 48.998)`) | Caution headline text and badge label (`"EXPERT / CAUTION"`) inside light mode |
+| **Rust Ochre Ink** | `#bb4d00` | `--chart-4` (`oklch(0.555 0.163 48.998)`) | Reference amber-ramp midtone in `globals.css`; live `config_ui.html` currently uses `#973c00` (`--hg-caution-ink`) for light-mode caution text and labels |
 | **Deep Umber Sienna** | `#973c00` | `--chart-5` (`oklch(0.473 0.137 46.201)`) | High-contrast body copy inside light-mode amber caution notices |
 | **Mint Leaf Wash** | `#f0fdf4` | Tailwind `bg-green-50` (with `#bbf7d0` `border-green-200` / `#166534` `text-green-800` ink) | Uniform `default: <value>` badge background across all 13 fields in light mode |
 
@@ -175,8 +175,8 @@ OrcaSlicer's WebView host injects `<style id="orca-host-theme-vars">` setting `-
 | `--muted`, `--accent`, `--sidebar-accent` | `#292524` | `oklch(0.268 0.007 34.298)` | Dark accordion headers, hover highlights, slider tracks |
 | `--muted-foreground` | `#a6a09b` | `oklch(0.709 0.01 56.259)` | `var(--orca-muted, #a6a09b)` — Helper copy & units |
 | `--destructive` | `#ff6467` | `oklch(0.704 0.191 22.216)` | Luminous Coral Red errors & invalid borders on dark surfaces |
-| `--border`, `--sidebar-border` | `rgba(255,255,255,0.10)` | `oklch(1 0 0 / 10%)` | `var(--orca-border, rgba(255,255,255,0.10))` (`#242222` over `--background`, `#33302e` over `--card`) |
-| `--input` | `rgba(255,255,255,0.15)` | `oklch(1 0 0 / 15%)` | Crisp input stroke (`#302f2e` over `--background`, `#3e3c3a` over `--card`) |
+| `--border`, `--sidebar-border` | `rgba(255, 255, 255, 0.12)` | `oklch(1 0 0 / 12%)` | `var(--orca-border, rgba(255, 255, 255, 0.12))` — Crisp 1px card and divider borders |
+| `--input` | `rgba(255, 255, 255, 0.16)` | `oklch(1 0 0 / 16%)` | Crisp input stroke (`--hg-input-border`) over dark surfaces |
 | `--ring`, `--sidebar-ring` | `#79716b` | `oklch(0.553 0.013 58.071)` | Dark keyboard focus indicator |
 | `--chart-1`..`--chart-5` | `#ffd230`, `#fe9a00`, `#e17100`, `#bb4d00`, `#973c00` | Unchanged OKLCH amber ramp | Use `#ffd230` (`--chart-1`) text / `#fe9a00` (`--chart-2`) border over `rgba(254, 154, 0, 0.12)` dark surface tint |
 | `--hg-default-badge-*` | `#166534` (`dark:bg-green-800`) | `#15803d` (`dark:border-green-700`) / `#f0fdf4` (`dark:text-green-50`) | Uniform dark-mode surface, border, and ink for all `default: <value>` field badges |
@@ -244,7 +244,7 @@ Every visual primitive follows the CSS `--radius: 0.45rem` (`7.2px`) token hiera
 
 - **Container:** Native `<details>` / `<summary>` styled as a subtly rounded bordered card (`--card` body, `--muted` header bar at hover/collapsed state, `1px solid var(--border)`, `border-radius: 0.45rem`).
 - **Header Badges (Right-Aligned):**
-  - **`"N customized"` Pill:** Subtly rounded badge (`border-radius: 0.45rem`, `2px 8px` padding) shown when ≥1 of the 10 Advanced fields differs from default; styled with `1px solid var(--sidebar-primary)` and translucent teal background (`rgba(0, 150, 137, 0.10)`).
+  - **`"N customized"` Pill:** Subtly rounded badge (`border-radius: 0.45rem`, `2px 8px` padding) shown when ≥1 of the 10 Advanced fields differs from default; styled with `1px solid var(--sidebar-primary)` and translucent teal background (`--hg-accent-tint`: `rgba(0, 150, 137, 0.10)` light / `rgba(0, 187, 167, 0.12)` dark).
   - **`"N errors"` Badge:** Subtly rounded destructive badge (`border-radius: 0.45rem`) filled with `--destructive` (`#e7000b` / `#ff6467`) and `#ffffff` text whenever any Advanced field fails live validation. Triggers automatic expansion (`details.open = true`) on initial load if a saved config contains an invalid or wrong-type Advanced value.
 - **Internal Subgroups:** Divided cleanly inside the expanded body by `1px solid var(--border)` top rules and `11px` uppercase **Group Subheaders**: *Flow & Resync* (`attenuate_transition_bridges`, `preserve_top_backing_layer`, `enable_graduated_flow_decay`, `m82_resync_mode`), *Detection Thresholds* (`min_solid_e_mm`, `solid_jump_ratio`, `min_prev_sparse_e_mm`), *Diagnostics* (`emit_debug_comments`), and *Expert / Caution* (`target_solid_types`, `excluded_surface_types`).
 
@@ -296,7 +296,7 @@ When generating mockups or screens with Stitch, describe the aesthetic as: **cri
 ### Color References
 
 - **Light Canvas & Card Surfaces:** Pure Canvas White (`#ffffff`), Warm Alabaster (`#fafaf9`), Warm Quarry Tint (`#f5f5f4`), Chiseled Stone Hairline (`#e7e5e4`)
-- **Dark Canvas & Card Surfaces:** Obsidian Stone (`#0c0a09`), Dark Ash Card (`#1c1917`), Warm Charcoal Mute (`#292524`), Subtle White Hairline (`rgba(255,255,255,0.10)`)
+- **Dark Canvas & Card Surfaces:** Obsidian Stone (`#0c0a09`), Dark Ash Card (`#1c1917`), Warm Charcoal Mute (`#292524`), Subtle White Hairline (`rgba(255, 255, 255, 0.12)`)
 - **Primary Brand & Interactive Teal:** Calibrated Deep Teal (`#00786f` light / `#005f5a` dark), Mint Frost Ink (`#f0fdfa`), Vibrant Jade Hover (`#009689` light / `#00bba7` dark)
 - **Validation & Expert Caution Ramp:** Signal Crimson (`#e7000b` light / `#ff6467` dark), Signal Amber (`#fe9a00`), Burnished Copper (`#e17100`), Deep Umber Sienna (`#973c00`)
 

@@ -6,15 +6,18 @@ This runbook documents how to verify, version, build, tag, and publish a HullGua
 
 - Local `main` synced with `origin/main` and no uncommitted changes.
 - Python `>= 3.12` and `uv` installed (or `.venv` set up per [CONTRIBUTING.md](CONTRIBUTING.md)).
-- Passing [CI checks](.github/workflows/ci.yml) (`test-and-build` across Linux, macOS, and Windows on Python 3.12/3.13/3.14, plus `ui-browser-tests`).
+- Passing [CI checks](.github/workflows/ci.yml) (`test-and-build` across Linux, macOS, and Windows on Python 3.12/3.13/3.14, `ui-browser-tests`, and `lint-and-typecheck`).
 - Push access to `GCheung55/HullGuard` (for branch pushes, PR merges, and `v*` tags).
 
 ## 1. Pre-Release Verification
 
-Run the test suite, documentation link checks, and Playwright browser tests locally before cutting a release:
+Run the test suite, lint and type checks, documentation link checks, and Playwright browser tests locally before cutting a release:
 
 ```bash
 .venv/bin/python scripts/dev.py test
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/mypy src scripts
 .venv/bin/python scripts/dev.py check-docs
 .venv/bin/python -m pytest -v tests/test_config_ui_browser.py
 ```
@@ -37,10 +40,13 @@ HullGuard uses [Semantic Versioning 2.0.0](https://semver.org/) (`MAJOR.MINOR.PA
 
 3. Update [CHANGELOG.md](CHANGELOG.md): move entries from `## [Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section and keep an empty `## [Unreleased]` section at the top.
 4. Confirm any manual version references in [README.md](README.md) or release notes are accurate (historical notes such as `v0.0.1`–`v0.0.3` migration descriptions stay unchanged).
-5. Re-run tests, doc checks, and build + verify the wheel locally to catch packaging issues before tagging:
+5. Re-run tests, lint/type checks, doc checks, and build + verify the wheel locally to catch packaging issues before tagging:
 
    ```bash
    .venv/bin/python scripts/dev.py test
+   .venv/bin/ruff check .
+   .venv/bin/ruff format --check .
+   .venv/bin/mypy src scripts
    .venv/bin/python scripts/dev.py check-docs
    .venv/bin/python scripts/dev.py build --verify
    ```

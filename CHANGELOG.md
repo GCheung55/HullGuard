@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Automated OIDC OrcaCloud publishing workflow ([`.github/workflows/publish-orcacloud.yml`](.github/workflows/publish-orcacloud.yml)) triggered on published GitHub releases, plus repository-managed OrcaCloud listing copy in [`docs/orca-cloud.md`](docs/orca-cloud.md) ([#21](https://github.com/GCheung55/HullGuard/issues/21)).
+- Package entrypoint `python -m hullguard` (`src/hullguard/__main__.py`), CLI `-V` / `--version` flag, and `pytest-cov` branch coverage configuration ([#34](https://github.com/GCheung55/HullGuard/issues/34)).
+- Codecov coverage upload in CI and coverage badge in `README.md` ([#40](https://github.com/GCheung55/HullGuard/issues/40)).
+- Ruff linting/formatting, mypy static type checking, `lint-and-typecheck` CI job, PEP 561 [`src/hullguard/py.typed`](src/hullguard/py.typed) marker, and [`.pre-commit-config.yaml`](.pre-commit-config.yaml) ([#32](https://github.com/GCheung55/HullGuard/issues/32)).
+
+### Changed
+- Decoupled [`.github/workflows/release.yml`](.github/workflows/release.yml) to publish Draft GitHub Releases so GitHub-only pre-releases can skip OrcaCloud distribution ([#21](https://github.com/GCheung55/HullGuard/issues/21)).
+- Added Python `3.14` to the CI test matrix and upgraded GitHub Actions workflows to Node 24 runtimes ([#35](https://github.com/GCheung55/HullGuard/issues/35)).
+- Modernized packaging with single-source dynamic versioning in [`src/hullguard/_version.py`](src/hullguard/_version.py), `importlib.resources` template loading in [`src/hullguard/config_ui.py`](src/hullguard/config_ui.py), PEP 735 `[dependency-groups]`, and Trove `classifiers` in `pyproject.toml` ([#33](https://github.com/GCheung55/HullGuard/issues/33)).
+- Enabled `--strict-markers --strict-config` in `pyproject.toml` pytest settings ([#34](https://github.com/GCheung55/HullGuard/issues/34)).
+- Enhanced [`scripts/dev.py`](scripts/dev.py) with worktree `PYTHONPATH`/`.venv` auto-detection, full `bump` syncing (`_version.py`, `README.md`, `SECURITY.md`, `uv.lock`), `verify-wheel`, and `check-docs` ([#31](https://github.com/GCheung55/HullGuard/issues/31)).
+
 ## [0.0.4] - 2026-12-14
 
 ### Added

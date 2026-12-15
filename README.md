@@ -44,7 +44,7 @@ HullGuard reads sliced G-code in two streaming passes:
 - **Atomic, idempotent writes:** Stamps `; HULLGUARD_APPLIED` in the header so re-running the plugin on export and upload skips already-processed files without double-scaling extrusion.
 - **Automatic legacy config migration:** Migrates removed keys from `v0.0.1`–`v0.0.3` configs at slice time, in CLI `--config` mode, and inside the Config UI (folding `"enable_flow_attenuation": false` into `"enabled": false`).
 - **Read-only diagnostic inspector:** `--inspect` reports sparse/solid extrusion, flagged and protected layers, estimated `E` delta, and relevant `.3mf` settings without modifying files.
-- **Zero runtime dependencies:** Ships as a pure-Python `>=3.12` wheel (`.whl`).
+- **Zero runtime dependencies & typed packaging:** Ships as a pure-Python `>=3.12` wheel (`.whl`) with a PEP 561 [`py.typed`](src/hullguard/py.typed) marker, verified in CI across Python `3.12`, `3.13`, and `3.14` with Ruff and mypy.
 
 ---
 
@@ -171,6 +171,14 @@ Use this checklist when dialing in a filament or model:
 
 ## Standalone CLI Examples
 
+All CLI invocations work identically via `hullguard`, `python -m hullguard`, or `python -m hullguard.cli`.
+
+Check the installed CLI version (`-V` / `--version`):
+
+```bash
+hullguard --version
+```
+
 Write attenuated output to a new file and confirm idempotency:
 
 ```bash
@@ -180,13 +188,13 @@ hullguard --in benchy.gcode --out benchy_hg.gcode --verify-idempotent
 Modify a G-code file in place with a JSON config file or `--solid-flow-mult` override (usable directly as an OrcaSlicer post-processing script):
 
 ```bash
-python -m hullguard.cli benchy.gcode --config hullguard.json --solid-flow-mult 0.85
+python -m hullguard benchy.gcode --config hullguard.json --solid-flow-mult 0.85
 ```
 
 Inspect a G-code file and its `.3mf` project archive without modifying either file:
 
 ```bash
-hullguard --inspect --in benchy.gcode --3mf project.3mf --all-layers
+python -m hullguard.cli --inspect --in benchy.gcode --3mf project.3mf --all-layers
 ```
 
 ---
@@ -206,8 +214,10 @@ hullguard --inspect --in benchy.gcode --3mf project.3mf --all-layers
 - [Initial Design Specification](docs/designs/initial-spec.md)
 - [Custom HTML Config UI Design Spec](docs/designs/custom-config-ui.md)
 - [Config UI Design Tokens (`DESIGN.md`)](docs/designs/DESIGN.md)
+- [OrcaCloud Listing Description](docs/orca-cloud.md)
 - [Release Process](RELEASE.md)
 - [Changelog](CHANGELOG.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## Contributing
 

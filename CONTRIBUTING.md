@@ -23,6 +23,12 @@ Run the full test suite and CLI idempotency smoke test:
 .venv/bin/python scripts/dev.py test
 ```
 
+Run tests locally with branch code coverage reported per file:
+
+```bash
+.venv/bin/python -m pytest --cov=hullguard --cov-report=term-missing
+```
+
 Run Ruff linting, formatting checks, and mypy static type checking:
 
 ```bash
@@ -45,10 +51,10 @@ uv run --no-sync playwright install chromium
 uv run --no-sync python -m pytest -v tests/test_config_ui_browser.py
 ```
 
-Run the read-only inspector on the test fixture:
+Run the read-only inspector on the test fixture (works via `python -m hullguard` or `python -m hullguard.cli`):
 
 ```bash
-.venv/bin/python -m hullguard.cli --inspect tests/fixtures/benchy_klipper.gcode
+.venv/bin/python -m hullguard --inspect tests/fixtures/benchy_klipper.gcode
 ```
 
 Build and verify the pure-Python wheel into `dist/` (pass `--verify` to test-install the wheel offline without `orca`, or run `scripts/dev.py verify-wheel` separately):
@@ -81,7 +87,7 @@ python3 scripts/preview_config_ui.py --config '{"solid_flow_mult": 0.85, "propag
 ## Architecture & Coding Rules
 
 1. **Keep core modules free of `orca` imports:**
-   Only [`src/hullguard/orca_plugin.py`](src/hullguard/orca_plugin.py) may import `orca`. All other modules (`config.py`, `parser.py`, `analyzer.py`, `solver.py`, `rewriter.py`, `pipeline.py`, `inspector.py`, `config_ui.py`, `cli.py`) must import only the Python standard library and run cleanly in headless test and CLI environments without OrcaSlicer installed.
+   Only [`src/hullguard/orca_plugin.py`](src/hullguard/orca_plugin.py) may import `orca`. All other modules (`_version.py`, `__main__.py`, `models.py`, `config.py`, `parser.py`, `analyzer.py`, `solver.py`, `rewriter.py`, `pipeline.py`, `inspector.py`, `config_ui.py`, `cli.py`) must import only the Python standard library and run cleanly in headless test and CLI environments without OrcaSlicer installed.
 2. **Zero runtime dependencies:**
    `[project].dependencies` in [`pyproject.toml`](pyproject.toml) must remain empty so the distributed `.whl` installs offline inside OrcaSlicer without external packages.
 3. **Zero external assets in the Config UI:**
