@@ -61,13 +61,13 @@ HullGuard reads sliced G-code in two streaming passes:
 
 1. Open OrcaSlicer's **Plugins → Plugin Hub** (or browse [OrcaCloud](https://cloud.orcaslicer.com)) and subscribe to **HullGuard**.
 2. Refresh your subscribed plugins in OrcaSlicer's **Plugins** manager to install **HullGuard**.
-3. Enable HullGuard in your print profile under **Prepare → Process (Advanced) → Others → Slicing Pipeline Plugin → HullGuard**.
+3. Enable HullGuard in your print profile under **Prepare → Process (Advanced) → Others → Slicing Pipeline Plugin → HullGuard - Post Processor**.
 
 #### Option 2: Manual `.whl` Install
 
 1. Download `hullguard-<version>-py3-none-any.whl` from the [Releases](https://github.com/GCheung55/HullGuard/releases) page, or build it locally with `python scripts/dev.py build`.
 2. Open OrcaSlicer's **Plugins** manager and install the `.whl` file.
-3. Enable HullGuard in your print profile under **Prepare → Process (Advanced) → Others → Slicing Pipeline Plugin → HullGuard**.
+3. Enable HullGuard in your print profile under **Prepare → Process (Advanced) → Others → Slicing Pipeline Plugin → HullGuard - Post Processor**.
 
 ### Standalone CLI
 
@@ -85,7 +85,7 @@ pip install dist/hullguard-0.0.4-py3-none-any.whl
 
 1. In OrcaSlicer's **Prepare** tab, turn **Advanced** mode on.
 2. Open **Process → Others → Slicing Pipeline Plugin**.
-3. Select **HullGuard** alongside [**Smoothing Wall Speed Along Z**](https://github.com/persano/smooth-z-wall-speed-plugin).
+3. Select **HullGuard - Post Processor** alongside [**Smoothing Wall Speed Along Z**](https://github.com/persano/smooth-z-wall-speed-plugin).
 
 ### 2. Edit Global or Per-Preset Settings
 

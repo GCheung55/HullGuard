@@ -30,7 +30,7 @@ After OrcaSlicer slices your model, HullGuard automatically finds those sparse-t
 ## Quick Start in OrcaSlicer
 
 1. Turn on **Advanced** mode in OrcaSlicer's **Prepare** tab.
-2. Go to **Process → Others → Slicing Pipeline Plugin** and enable **HullGuard** (optionally alongside [Smoothing Wall Speed Along Z](https://github.com/persano/smooth-z-wall-speed-plugin)).
+2. Go to **Process → Others → Slicing Pipeline Plugin** and enable **HullGuard - Post Processor** (optionally alongside [Smoothing Wall Speed Along Z](https://github.com/persano/smooth-z-wall-speed-plugin)).
 3. Adjust global defaults under **Plugins → HullGuard → Config**, or customize settings for a specific print preset under **Process → Others → Plugin Configuration → Capabilities → `Configure...`**.
 
 ### Everyday Settings

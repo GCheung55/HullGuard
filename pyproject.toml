@@ -3,7 +3,7 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "hullguard"
+name = "HullGuard"
 dynamic = ["version"]
 description = "OrcaSlicer G-code post-processing plugin and CLI mitigating the FDM Benchy hull line."
 readme = "README.md"
