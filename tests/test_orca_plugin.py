@@ -201,9 +201,7 @@ def test_config_resolution_overrides_empty_and_disabled(
             }
         )
     )
-    res = cap_override.execute(
-        mock_orca.Context(_FakeStep.psGCodePostProcess, str(target))
-    )
+    res = cap_override.execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(target)))
     assert res.kind == "success"
     assert "flagged=[4]" in res.message
     assert "scaled=2" in res.message

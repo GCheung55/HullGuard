@@ -63,9 +63,7 @@ def _should_flush_local_g92(
         return True
     if parsed.command == "M83":
         return True
-    if parsed.command == "G91" and not state.explicit_e_mode:
-        return True
-    return False
+    return parsed.command == "G91" and not state.explicit_e_mode
 
 
 def rewrite_stream(
@@ -87,8 +85,7 @@ def rewrite_stream(
     target_solid_set = {t.casefold() for t in cfg.target_solid_types}
     excluded_surface_set = {t.casefold() for t in cfg.excluded_surface_types}
     effective_target_solid = (
-        target_solid_set
-        | ({"internal bridge"} if cfg.attenuate_transition_bridges else set())
+        target_solid_set | ({"internal bridge"} if cfg.attenuate_transition_bridges else set())
     ) - excluded_surface_set
 
     for line_num, raw_line in enumerate(lines):
@@ -125,9 +122,7 @@ def rewrite_stream(
             if cfg.emit_debug_comments:
                 flagged_bit = 1 if layer_idx in flagged_layers else 0
                 solid_e = (
-                    layer_stats[layer_idx].solid_infill_e
-                    if layer_idx < len(layer_stats)
-                    else 0.0
+                    layer_stats[layer_idx].solid_infill_e if layer_idx < len(layer_stats) else 0.0
                 )
                 if isinstance(flagged_layers, Mapping):
                     mult = flagged_layers.get(layer_idx, 1.0)
@@ -225,14 +220,9 @@ def rewrite_stream(
                     delta_e = e_val - state.in_e
                     state.in_e = e_val
 
-            is_arc = cmd in _ARC_COMMANDS and (
-                "I" in params or "J" in params or "R" in params
-            )
+            is_arc = cmd in _ARC_COMMANDS and ("I" in params or "J" in params or "R" in params)
             is_extruding_xy = (
-                cmd in _EXTRUDING_COMMANDS
-                and has_e
-                and delta_e > 0.0
-                and (is_arc or has_xy_disp)
+                cmd in _EXTRUDING_COMMANDS and has_e and delta_e > 0.0 and (is_arc or has_xy_disp)
             )
 
             if has_e:
@@ -257,9 +247,7 @@ def rewrite_stream(
                 new_delta = delta_e * scale
                 state.out_e += new_delta
                 emitted_e = (
-                    new_delta
-                    if state.extrusion_mode is ExtrusionMode.RELATIVE
-                    else state.out_e
+                    new_delta if state.extrusion_mode is ExtrusionMode.RELATIVE else state.out_e
                 )
 
                 if (
@@ -273,9 +261,7 @@ def rewrite_stream(
                     state.extrusion_mode is ExtrusionMode.ABSOLUTE
                     and abs(state.out_e - e_val) > 1e-6
                 ):
-                    new_code = _replace_param_token(
-                        new_code, "E", f"{_norm_zero(emitted_e):.5f}"
-                    )
+                    new_code = _replace_param_token(new_code, "E", f"{_norm_zero(emitted_e):.5f}")
                     modified = True
 
             if modified:

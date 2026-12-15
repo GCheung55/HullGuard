@@ -40,9 +40,7 @@ class HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase):
         elif isinstance(raw, str):
             raw_str = raw.strip() or "{}"
         else:
-            raise ValueError(
-                f"Plugin config must be a JSON string, got {type(raw).__name__}"
-            )
+            raise ValueError(f"Plugin config must be a JSON string, got {type(raw).__name__}")
 
         decoded = json.loads(raw_str)
         if not isinstance(decoded, dict):

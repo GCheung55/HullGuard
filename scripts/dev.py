@@ -18,12 +18,8 @@ _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 _VERSION_RE = re.compile(r'^(__version__\s*=\s*)"([^"]+)"', re.MULTILINE)
 _WHEEL_VERSION_RE = re.compile(r"^hullguard-(\d+\.\d+\.\d+)-")
 _README_WHEEL_RE = re.compile(r"dist/hullguard-\d+\.\d+\.\d+-py3-none-any\.whl")
-_SECURITY_SUPPORTED_RE = re.compile(
-    r"^(\|\s*`)\d+\.\d+\.\d+(`\s*/\s*`main`\s*\|)", re.MULTILINE
-)
-_SECURITY_UNSUPPORTED_RE = re.compile(
-    r"^(\|\s*`<\s*)\d+\.\d+\.\d+(`\s*\|)", re.MULTILINE
-)
+_SECURITY_SUPPORTED_RE = re.compile(r"^(\|\s*`)\d+\.\d+\.\d+(`\s*/\s*`main`\s*\|)", re.MULTILINE)
+_SECURITY_UNSUPPORTED_RE = re.compile(r"^(\|\s*`<\s*)\d+\.\d+\.\d+(`\s*\|)", re.MULTILINE)
 _FENCED_CODE_RE = re.compile(r"(```.*?```|~~~.*?~~~)", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"(``.*?``|`[^`\n]*`)")
 _MD_LINK_RE = re.compile(r"(!?)\[([^\[\]]*)\]\(([^)]+)\)")
@@ -87,9 +83,7 @@ def _src_pythonpath_env(repo_root: Path) -> dict[str, str]:
     env = os.environ.copy()
     src_str = str(repo_root / "src")
     existing_pp = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        f"{src_str}{os.pathsep}{existing_pp}" if existing_pp else src_str
-    )
+    env["PYTHONPATH"] = f"{src_str}{os.pathsep}{existing_pp}" if existing_pp else src_str
     return env
 
 
@@ -108,17 +102,13 @@ def _bump_version_with_files(
 ) -> tuple[str, str, list[Path]]:
     """Bump semver across `_version.py`, versioned docs, and optionally `uv.lock`."""
     if not _SEMVER_RE.fullmatch(new_version):
-        raise ValueError(
-            f"Version must follow MAJOR.MINOR.PATCH (e.g. 0.0.4), got {new_version!r}"
-        )
+        raise ValueError(f"Version must follow MAJOR.MINOR.PATCH (e.g. 0.0.4), got {new_version!r}")
 
     version_path = repo_root / "src" / "hullguard" / "_version.py"
     old_version = read_current_version(repo_root)
     version_text = version_path.read_text(encoding="utf-8")
 
-    updated_text, count = _VERSION_RE.subn(
-        rf'\1"{new_version}"', version_text, count=1
-    )
+    updated_text, count = _VERSION_RE.subn(rf'\1"{new_version}"', version_text, count=1)
     if count != 1:
         raise ValueError(f"Could not locate __version__ field in {version_path}")
 
@@ -212,9 +202,7 @@ def verify_wheel(
         raise FileNotFoundError(f"Expected test fixture not found: {fixture}")
 
     wheel_match = _WHEEL_VERSION_RE.match(wheel.name)
-    expected_version = (
-        wheel_match.group(1) if wheel_match else read_current_version(repo_root)
-    )
+    expected_version = wheel_match.group(1) if wheel_match else read_current_version(repo_root)
 
     base_python = resolve_python(repo_root)
     uv_bin = shutil.which("uv")
@@ -231,9 +219,7 @@ def verify_wheel(
             )
             vpy = _venv_python(venv_dir)
             if vpy is None:
-                raise FileNotFoundError(
-                    f"Virtualenv Python interpreter not found in {venv_dir}"
-                )
+                raise FileNotFoundError(f"Virtualenv Python interpreter not found in {venv_dir}")
             subprocess.run(
                 [
                     uv_bin,
@@ -256,9 +242,7 @@ def verify_wheel(
             )
             vpy = _venv_python(venv_dir)
             if vpy is None:
-                raise FileNotFoundError(
-                    f"Virtualenv Python interpreter not found in {venv_dir}"
-                )
+                raise FileNotFoundError(f"Virtualenv Python interpreter not found in {venv_dir}")
             subprocess.run(
                 [
                     str(vpy),
@@ -353,9 +337,7 @@ def check_docs(*, repo_root: Path = REPO_ROOT) -> int:
 
         resolved = (source_file.parent / rel_part).resolve()
         if not resolved.is_relative_to(root_resolved):
-            errors.append(
-                f"{rel_source}: {label} escapes repository root: {raw_target}"
-            )
+            errors.append(f"{rel_source}: {label} escapes repository root: {raw_target}")
             return
         if not resolved.exists():
             errors.append(f"{rel_source}: broken {label}: {raw_target}")
@@ -390,12 +372,9 @@ def check_docs(*, repo_root: Path = REPO_ROOT) -> int:
             is_img, _, raw_target = match.groups()
             target = _clean_md_target(raw_target)
             if is_img:
-                if target.startswith(("//", "/")) or target.lower().startswith(
-                    _IGNORED_SCHEMES
-                ):
+                if target.startswith(("//", "/")) or target.lower().startswith(_IGNORED_SCHEMES):
                     errors.append(
-                        "docs/orca-cloud.md: image must use a repo-relative path, "
-                        f"got {target!r}"
+                        f"docs/orca-cloud.md: image must use a repo-relative path, got {target!r}"
                     )
             elif not target.startswith("https://"):
                 errors.append(
@@ -410,13 +389,13 @@ def check_docs(*, repo_root: Path = REPO_ROOT) -> int:
                 if attr_name == "src"
                 else [e.strip().split()[0] for e in attr_val.split(",") if e.strip()]
             )
-            for candidate in candidates:
-                if candidate.startswith(("//", "/")) or candidate.lower().startswith(
+            for src_candidate in candidates:
+                if src_candidate.startswith(("//", "/")) or src_candidate.lower().startswith(
                     _IGNORED_SCHEMES
                 ):
                     errors.append(
                         f"docs/orca-cloud.md: HTML {attr_name} must use a repo-relative path, "
-                        f"got {candidate!r}"
+                        f"got {src_candidate!r}"
                     )
 
     if errors:
@@ -461,7 +440,9 @@ def build_parser() -> argparse.ArgumentParser:
     """Build argument parser for `scripts/dev.py`."""
     parser = argparse.ArgumentParser(
         prog="scripts/dev.py",
-        description="Local development helper for testing, building, verifying, and bumping HullGuard.",
+        description=(
+            "Local development helper for testing, building, verifying, and bumping HullGuard."
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -479,9 +460,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verify the built wheel in an isolated offline venv immediately after building.",
     )
 
-    bump_p = sub.add_parser(
-        "bump", help="Bump semver in _version.py, versioned docs, and uv.lock."
-    )
+    bump_p = sub.add_parser("bump", help="Bump semver in _version.py, versioned docs, and uv.lock.")
     bump_p.add_argument("version", help="New MAJOR.MINOR.PATCH version string.")
     bump_p.add_argument(
         "--no-lock",
@@ -497,7 +476,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--wheel",
         type=Path,
         default=None,
-        help="Explicit path to a built .whl file (defaults to dist/hullguard-<version>-py3-none-any.whl).",
+        help=(
+            "Explicit path to a built .whl file "
+            "(defaults to dist/hullguard-<version>-py3-none-any.whl)."
+        ),
     )
     verify_p.add_argument(
         "--write-sha256",

@@ -26,10 +26,7 @@ def _load_dev_module() -> ModuleType:
 
 
 def _make_python_bin(venv_dir: Path) -> Path:
-    if os.name == "nt":
-        py = venv_dir / "Scripts" / "python.exe"
-    else:
-        py = venv_dir / "bin" / "python"
+    py = venv_dir / "Scripts" / "python.exe" if os.name == "nt" else venv_dir / "bin" / "python"
     py.parent.mkdir(parents=True, exist_ok=True)
     py.write_text("", encoding="utf-8")
     return py
@@ -61,7 +58,9 @@ def test_resolve_python_prefers_local_then_main_worktree_then_sys_executable(
         )
 
     monkeypatch.setattr(dev.subprocess, "run", fake_git_run)
-    assert dev.resolve_python(worktree_root) == main_py.resolve().parent.parent / main_py.relative_to(main_root / ".venv")
+    assert dev.resolve_python(
+        worktree_root
+    ) == main_py.resolve().parent.parent / main_py.relative_to(main_root / ".venv")
 
     # 3. Local .venv takes precedence over main worktree .venv
     local_py = _make_python_bin(worktree_root / ".venv")
@@ -74,7 +73,9 @@ def test_run_tests_prepends_worktree_src_to_pythonpath_for_pytest_and_smoke(
     dev = _load_dev_module()
     (tmp_path / "src").mkdir(parents=True)
     (tmp_path / "tests" / "fixtures").mkdir(parents=True)
-    (tmp_path / "tests" / "fixtures" / "benchy_klipper.gcode").write_text("; ok\n", encoding="utf-8")
+    (tmp_path / "tests" / "fixtures" / "benchy_klipper.gcode").write_text(
+        "; ok\n", encoding="utf-8"
+    )
     local_py = _make_python_bin(tmp_path / ".venv")
 
     monkeypatch.setenv("PYTHONPATH", "/some/other/path")
@@ -107,9 +108,9 @@ def test_bump_version_updates_version_file_and_rejects_invalid_semver(tmp_path: 
     assert dev.read_current_version(tmp_path) == "0.0.4"
     assert '__version__ = "0.0.4"' in version_py.read_text(encoding="utf-8")
 
-    with pytest.raises(ValueError, match="MAJOR.MINOR.PATCH"):
+    with pytest.raises(ValueError, match=r"MAJOR\.MINOR\.PATCH"):
         dev.bump_version("v0.0.5", repo_root=tmp_path, sync_lock=False)
-    with pytest.raises(ValueError, match="MAJOR.MINOR.PATCH"):
+    with pytest.raises(ValueError, match=r"MAJOR\.MINOR\.PATCH"):
         dev.bump_version("0.0", repo_root=tmp_path, sync_lock=False)
 
     # Unchanged after rejected bumps
@@ -130,7 +131,7 @@ def test_bump_version_syncs_docs_preserves_history_and_respects_no_lock(
 
     readme = tmp_path / "README.md"
     readme.write_text(
-        "Migrates from `v0.0.1`–`v0.0.3`.\n"
+        "Migrates from `v0.0.1`\u2013`v0.0.3`.\n"
         "Download `hullguard-<version>-py3-none-any.whl`.\n"
         "```bash\npip install dist/hullguard-0.0.4-py3-none-any.whl\n```\n",
         encoding="utf-8",
@@ -160,7 +161,7 @@ def test_bump_version_syncs_docs_preserves_history_and_respects_no_lock(
 
     readme_text = readme.read_text(encoding="utf-8")
     assert "dist/hullguard-0.0.5-py3-none-any.whl" in readme_text
-    assert "`v0.0.1`–`v0.0.3`" in readme_text
+    assert "`v0.0.1`\u2013`v0.0.3`" in readme_text
     assert "hullguard-<version>-py3-none-any.whl" in readme_text
 
     sec_text = security.read_text(encoding="utf-8")
@@ -187,9 +188,13 @@ def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
 ) -> None:
     dev = _load_dev_module()
     (tmp_path / "src" / "hullguard").mkdir(parents=True)
-    (tmp_path / "src" / "hullguard" / "_version.py").write_text('__version__ = "0.0.4"\n', encoding="utf-8")
+    (tmp_path / "src" / "hullguard" / "_version.py").write_text(
+        '__version__ = "0.0.4"\n', encoding="utf-8"
+    )
     (tmp_path / "tests" / "fixtures").mkdir(parents=True)
-    (tmp_path / "tests" / "fixtures" / "benchy_klipper.gcode").write_text("; ok\n", encoding="utf-8")
+    (tmp_path / "tests" / "fixtures" / "benchy_klipper.gcode").write_text(
+        "; ok\n", encoding="utf-8"
+    )
 
     # Missing wheel raises FileNotFoundError
     with pytest.raises(FileNotFoundError, match="Expected built wheel not found"):
@@ -238,7 +243,9 @@ def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
 
     monkeypatch.setattr(dev.subprocess, "run", fake_pip_run)
     dev.verify_wheel(repo_root=tmp_path, wheel_path=wheel)
-    assert any(c[1:5] == ["-m", "pip", "install", "--no-deps"] and "--no-index" in c for c in pip_calls)
+    assert any(
+        c[1:5] == ["-m", "pip", "install", "--no-deps"] and "--no-index" in c for c in pip_calls
+    )
 
 
 def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(tmp_path: Path) -> None:
@@ -256,7 +263,7 @@ def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(tmp_path: Pat
         '<source srcset="docs/images/hero.png">\n'
         "![hero](docs/images/hero.png)\n"
         "[External](https://example.com)\n"
-        "`src=\"//ignored\"` `[dead](missing.md)`\n",
+        '`src="//ignored"` `[dead](missing.md)`\n',
         encoding="utf-8",
     )
     (tmp_path / "docs" / "orca-cloud.md").write_text(
@@ -275,9 +282,7 @@ def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(tmp_path: Pat
         encoding="utf-8",
     )
     (tmp_path / "docs" / "orca-cloud.md").write_text(
-        "Too short\n"
-        "![Remote](https://example.com/img.png)\n"
-        "[Relative](../README.md)\n",
+        "Too short\n![Remote](https://example.com/img.png)\n[Relative](../README.md)\n",
         encoding="utf-8",
     )
 

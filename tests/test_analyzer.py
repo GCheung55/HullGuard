@@ -112,7 +112,7 @@ class TestAnalyzeStreamFixtures:
         assert l1.solid_infill_e == pytest.approx(24.0)
         assert l1.total_solid_e == pytest.approx(24.0)
 
-        # Layer 2: Sparse infill (4.0) ignores pure retraction, deretraction, stationary prime, and wipe
+        # Layer 2: Sparse infill (4.0) ignores pure retraction, deretraction, prime, and wipe
         l2 = stats[2]
         assert l2.sparse_infill_e == pytest.approx(4.0)
         assert l2.solid_infill_e == pytest.approx(0.0)
@@ -123,7 +123,7 @@ class TestAnalyzeStreamFixtures:
         assert l3.sparse_infill_e == pytest.approx(2.0)
         assert l3.total_solid_e == pytest.approx(0.0)
 
-        # Layer 4: Deck jump Internal solid infill (24.0) + Top surface (5.0) => total_solid_e = 29.0
+        # Layer 4: Deck jump Internal solid infill (24.0) + Top surface (5.0) => total = 29.0
         l4 = stats[4]
         assert l4.solid_infill_e == pytest.approx(24.0)
         assert l4.total_solid_e == pytest.approx(29.0)
@@ -149,7 +149,7 @@ class TestAnalyzeStreamFixtures:
         assert stats[1].sparse_infill_e == pytest.approx(4.0)
         assert stats[1].solid_infill_e == pytest.approx(0.0)
 
-        # Layer 2: M82 continues cleanly after G92 E12.5: Internal solid infill 24.0 + Top surface 4.0 = 28.0
+        # Layer 2: M82 continues cleanly after G92 E12.5: Internal solid 24.0 + Top 4.0 = 28.0
         assert stats[2].solid_infill_e == pytest.approx(24.0)
         assert stats[2].total_solid_e == pytest.approx(28.0)
         assert stats[2].top_surface_e == pytest.approx(4.0)
@@ -181,7 +181,7 @@ class TestAnalyzeStreamEdgeCases:
             "G1 X5 Y0 E3.0\n",
             "G1 X0 Y0 E2.0\n",  # zero relative XY delta -> excluded!
             "G90\n",
-            "G1 X20 Y0 E5.0\n",  # absolute E: delta = 5.0 - (3+3+2=8)? Wait, test explicit M82 below
+            "G1 X20 Y0 E5.0\n",  # absolute E: see explicit M82 test below
         ]
         stats, _ = analyze_stream(marlin_lines, HullGuardConfig())
         assert stats[0].solid_infill_e == pytest.approx(6.0)
@@ -249,7 +249,13 @@ class TestAnalyzeStreamEdgeCases:
         assert stats == []
         assert reason is not None and "M200" in reason
 
-        ok_lines = ["M200 D0\n", "M83\n", ";LAYER_CHANGE\n", ";TYPE:Internal solid infill\n", "G1 X10 Y10 E2.0\n"]
+        ok_lines = [
+            "M200 D0\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E2.0\n",
+        ]
         stats_ok, reason_ok = analyze_stream(ok_lines, HullGuardConfig())
         assert reason_ok is None
         assert stats_ok[0].solid_infill_e == pytest.approx(2.0)

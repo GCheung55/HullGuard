@@ -99,7 +99,8 @@ def _resolve_io_paths(
     if args.inspect:
         if args.output_path is not None or args.in_place or args.verify_idempotent:
             parser.error(
-                "--inspect is read-only and cannot be combined with --out, --in-place, or --verify-idempotent"
+                "--inspect is read-only and cannot be combined with "
+                "--out, --in-place, or --verify-idempotent"
             )
         if args.gcode_path is not None and args.input_path is not None:
             parser.error("Provide either positional gcode_path or --in <input.gcode>, not both")
@@ -114,9 +115,7 @@ def _resolve_io_paths(
 
     if args.gcode_path is not None:
         if args.input_path is not None or args.output_path is not None or args.in_place:
-            parser.error(
-                "Positional gcode_path cannot be combined with --in, --out, or --in-place"
-            )
+            parser.error("Positional gcode_path cannot be combined with --in, --out, or --in-place")
         return Path(args.gcode_path), None
 
     if args.input_path is None:
@@ -144,9 +143,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         removed_keys: list[str] = []
         folded_disabled = False
         if args.config_path is not None:
-            parsed_json = json.loads(
-                Path(args.config_path).read_text(encoding="utf-8-sig")
-            )
+            parsed_json = json.loads(Path(args.config_path).read_text(encoding="utf-8-sig"))
             if not isinstance(parsed_json, dict):
                 raise ValueError("Configuration JSON file must contain a top-level object")
             folded_disabled = parsed_json.get("enable_flow_attenuation") is False
@@ -158,17 +155,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         cfg = HullGuardConfig.from_mapping(raw_cfg)
         if removed_keys:
-            note = (
-                "hullguard deprecation notice: ignored deprecated config key(s): "
-                + ", ".join(removed_keys)
+            note = "hullguard deprecation notice: ignored deprecated config key(s): " + ", ".join(
+                removed_keys
             )
             if folded_disabled:
                 note += " (folded enable_flow_attenuation=false -> enabled=false)"
             print(note, file=sys.stderr)
         if args.inspect:
-            report = inspect_gcode_file(
-                in_path, cfg, threemf_path=args.threemf_path
-            )
+            report = inspect_gcode_file(in_path, cfg, threemf_path=args.threemf_path)
             if args.as_json:
                 print(json.dumps(report.to_dict(), indent=2))
             else:

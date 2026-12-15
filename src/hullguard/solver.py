@@ -114,9 +114,12 @@ def diagnose_layer_flow_multipliers(
             for k in range(len(seg) - 1):
                 next_top = seg[k + 1].top_surface_e
                 cur_base = max(seg[k].solid_infill_e, seg[k].internal_bridge_e, 4.0)
-                if next_top > 0.0 and next_top >= 0.25 * cur_base:
-                    if multipliers.pop(seg[k].index, None) is not None:
-                        reasons[seg[k].index] = "PROTECTED_TOP_BACKING"
+                if (
+                    next_top > 0.0
+                    and next_top >= 0.25 * cur_base
+                    and multipliers.pop(seg[k].index, None) is not None
+                ):
+                    reasons[seg[k].index] = "PROTECTED_TOP_BACKING"
 
     return multipliers, reasons
 
@@ -129,8 +132,6 @@ def compute_layer_flow_multipliers(
     return multipliers
 
 
-def detect_transition_layers(
-    stats: Sequence[LayerStats], cfg: HullGuardConfig
-) -> set[int]:
+def detect_transition_layers(stats: Sequence[LayerStats], cfg: HullGuardConfig) -> set[int]:
     """Identify global layer indices requiring internal solid-infill flow relief."""
     return set(compute_layer_flow_multipliers(stats, cfg).keys())

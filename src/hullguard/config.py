@@ -76,18 +76,14 @@ def _validate_float(name: str, value: Any, low: float, high: float) -> float:
     return fval
 
 
-def _validate_str_tuple(
-    name: str, value: Any, *, allow_empty: bool
-) -> tuple[str, ...]:
+def _validate_str_tuple(name: str, value: Any, *, allow_empty: bool) -> tuple[str, ...]:
     if not isinstance(value, tuple):
         raise ValueError(f"{name} must be a tuple of strings, got {type(value).__name__}")
     if not allow_empty and len(value) == 0:
         raise ValueError(f"{name} must not be empty")
     for idx, item in enumerate(value):
         if not isinstance(item, str) or not item or item != item.strip():
-            raise ValueError(
-                f"{name}[{idx}] must be a non-empty stripped string, got {item!r}"
-            )
+            raise ValueError(f"{name}[{idx}] must be a non-empty stripped string, got {item!r}")
     return value
 
 
@@ -157,9 +153,9 @@ class HullGuardConfig:
 
     def config_hash(self) -> str:
         """Compute deterministic 8-char SHA-256 hash over canonical sorted JSON."""
-        canonical = json.dumps(
-            self.to_dict(), sort_keys=True, separators=(",", ":")
-        ).encode("utf-8")
+        canonical = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
         return hashlib.sha256(canonical).hexdigest()[:8]
 
     @classmethod
@@ -171,8 +167,7 @@ class HullGuardConfig:
         """
         if not isinstance(data, Mapping):
             raise ValueError(
-                f"Configuration payload must be a JSON object/mapping, "
-                f"got {type(data).__name__}"
+                f"Configuration payload must be a JSON object/mapping, got {type(data).__name__}"
             )
 
         known_fields = {f.name for f in fields(cls)}
@@ -185,8 +180,7 @@ class HullGuardConfig:
             if key in _TUPLE_FIELDS:
                 if not isinstance(value, (list, tuple)):
                     raise ValueError(
-                        f"{key} must be a list or tuple of strings, "
-                        f"got {type(value).__name__}"
+                        f"{key} must be a list or tuple of strings, got {type(value).__name__}"
                     )
                 kwargs[key] = tuple(value)
             else:
@@ -204,8 +198,7 @@ def migrate_config(raw: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """
     if not isinstance(raw, Mapping):
         raise ValueError(
-            f"Configuration payload must be a JSON object/mapping, "
-            f"got {type(raw).__name__}"
+            f"Configuration payload must be a JSON object/mapping, got {type(raw).__name__}"
         )
 
     cleaned = dict(raw)
@@ -232,20 +225,20 @@ def config_validation_metadata() -> dict[str, Any]:
                 "kind": "bool",
             }
         elif name in _INT_BOUNDS:
-            low, high = _INT_BOUNDS[name]
+            int_low, int_high = _INT_BOUNDS[name]
             field_meta[name] = {
                 "default": defaults[name],
                 "kind": "int",
-                "min_val": low,
-                "max_val": high,
+                "min_val": int_low,
+                "max_val": int_high,
             }
         elif name in _FLOAT_BOUNDS:
-            low, high = _FLOAT_BOUNDS[name]
+            float_low, float_high = _FLOAT_BOUNDS[name]
             field_meta[name] = {
                 "default": defaults[name],
                 "kind": "float",
-                "min_val": low,
-                "max_val": high,
+                "min_val": float_low,
+                "max_val": float_high,
             }
         elif name == "m82_resync_mode":
             field_meta[name] = {

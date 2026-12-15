@@ -153,14 +153,9 @@ def analyze_stream(
                     state.in_e = e_val
 
             has_xy_disp = apply_motion_xy(state, params)
-            is_arc = cmd in _ARC_COMMANDS and (
-                "I" in params or "J" in params or "R" in params
-            )
+            is_arc = cmd in _ARC_COMMANDS and ("I" in params or "J" in params or "R" in params)
             is_extruding_xy = (
-                cmd in _EXTRUDING_COMMANDS
-                and has_e
-                and delta_e > 0.0
-                and (is_arc or has_xy_disp)
+                cmd in _EXTRUDING_COMMANDS and has_e and delta_e > 0.0 and (is_arc or has_xy_disp)
             )
 
             if current_layer is not None and is_extruding_xy and not state.in_wipe:

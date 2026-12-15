@@ -1,5 +1,6 @@
 """HullGuard: OrcaSlicer post-processing plugin and CLI for Benchy hull-line mitigation."""
 
+from hullguard._version import __version__
 from hullguard.analyzer import analyze_stream
 from hullguard.config import HullGuardConfig, migrate_config
 from hullguard.config_ui import render_config_ui
@@ -27,8 +28,6 @@ from hullguard.solver import (
     diagnose_layer_flow_multipliers,
     partition_z_segments,
 )
-
-from hullguard._version import __version__
 
 __all__ = [
     "ExtrusionMode",
@@ -58,7 +57,12 @@ __all__ = [
 ]
 
 try:
-    from hullguard.orca_plugin import HullGuardCapability, HullGuardPlugin
+    from hullguard.orca_plugin import (
+        HullGuardCapability as HullGuardCapability,
+    )
+    from hullguard.orca_plugin import (
+        HullGuardPlugin as HullGuardPlugin,
+    )
 except ImportError:  # pragma: no cover - headless CLI/test mode without OrcaSlicer host
     pass
 else:

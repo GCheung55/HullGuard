@@ -109,10 +109,7 @@ def process_gcode_file(
 
     layer_flow_mults = compute_layer_flow_multipliers(stats, cfg)
 
-    flow_active = (
-        cfg.solid_flow_mult < 1.0
-        and len(layer_flow_mults) > 0
-    )
+    flow_active = cfg.solid_flow_mult < 1.0 and len(layer_flow_mults) > 0
     if not flow_active:
         return _finish_skip(
             "No transition layers required",

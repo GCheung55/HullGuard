@@ -201,9 +201,7 @@ class TestInspectGcodeFile:
         assert r_neutral.reason == "Flow multiplier is 1.0 (no attenuation)"
 
     def test_format_table_and_all_layers(self) -> None:
-        report = inspect_gcode_file(
-            FIXTURES_DIR / "benchy_klipper.gcode", HullGuardConfig()
-        )
+        report = inspect_gcode_file(FIXTURES_DIR / "benchy_klipper.gcode", HullGuardConfig())
         compact = format_inspection_report(report, all_layers=False)
         full = format_inspection_report(report, all_layers=True)
         assert "PROTECTED_TOP_BACKING" in compact
