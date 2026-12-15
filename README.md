@@ -6,6 +6,7 @@
 An OrcaSlicer (`2.5.0-dev+`) G-code post-processing plugin and standalone CLI that reduces the Benchy hull line by attenuating internal solid-infill flow on sparse-to-solid transition layers.
 
 [![CI](https://github.com/GCheung55/HullGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/GCheung55/HullGuard/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/GCheung55/HullGuard/graph/badge.svg)](https://codecov.io/gh/GCheung55/HullGuard)
 [![Release](https://img.shields.io/github/v/release/GCheung55/HullGuard?include_prereleases)](https://github.com/GCheung55/HullGuard/releases)
 [![OrcaSlicer](https://img.shields.io/badge/OrcaSlicer-2.5.0--dev%2B-00786f.svg)](https://github.com/OrcaSlicer/OrcaSlicer)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.12-3776ab.svg)](pyproject.toml)
