@@ -50,6 +50,7 @@ def test_publish_orcacloud_workflow_configures_safe_oidc_publish() -> None:
         "id-token: write",
         "audience=orcacloud",
         "docs/orca-cloud.md",
+        '--form-string "metadata=$metadata"',
         '(.release.body // "")[0:4000]',
         "'{status: $status, version, level: .security.level}'",
     ):
@@ -57,4 +58,5 @@ def test_publish_orcacloud_workflow_configures_safe_oidc_publish() -> None:
             f"Missing {required_fragment!r} in publish-orcacloud.yml"
         )
 
+    assert '-F "metadata=$metadata"' not in workflow
     assert "cat response.json" not in workflow
