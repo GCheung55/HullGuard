@@ -19,7 +19,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
@@ -38,14 +38,6 @@ jobs:
       - name: Run pytest with coverage
         run: uv run --no-sync python -m pytest --cov=hullguard --cov-report=term-missing --cov-report=xml -q tests/
 
-      - name: Upload coverage reports to Codecov
-        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' }}
-        uses: codecov/codecov-action@v5
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage.xml
-          fail_ci_if_error: false
-
       - name: Run CLI --inspect smoke test
         run: uv run --no-sync python -m hullguard.cli --inspect tests/fixtures/benchy_klipper.gcode --json
 
@@ -57,6 +49,15 @@ jobs:
 
       - name: Verify built wheel installs cleanly without orca
         run: uv run --no-sync python scripts/dev.py verify-wheel
+
+      - name: Upload coverage reports to Codecov
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' }}
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
+          disable_search: true
+          fail_ci_if_error: false
 
   ui-browser-tests:
     name: UI Browser Tests (Playwright Chromium)
