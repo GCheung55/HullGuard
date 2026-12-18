@@ -32,11 +32,13 @@ jobs:
       - name: Install project and dev dependencies
         run: uv sync --group dev --python ${{ matrix.python-version }}
 
-      - name: Run test suite and CLI idempotency smoke test
-        run: uv run --no-sync python scripts/dev.py test
+      - name: Run test suite with coverage and CLI idempotency smoke test
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' }}
+        run: uv run --no-sync python scripts/dev.py test --coverage
 
-      - name: Run pytest with coverage
-        run: uv run --no-sync python -m pytest --cov=hullguard --cov-report=term-missing --cov-report=xml -q tests/
+      - name: Run test suite and CLI idempotency smoke test
+        if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12') }}
+        run: uv run --no-sync python scripts/dev.py test
 
       - name: Run CLI --inspect smoke test
         run: uv run --no-sync python -m hullguard.cli --inspect tests/fixtures/benchy_klipper.gcode --json
