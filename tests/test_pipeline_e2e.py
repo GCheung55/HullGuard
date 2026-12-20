@@ -13,8 +13,7 @@ import pytest
 
 from hullguard import HullGuardConfig, PipelineStatus, __version__, process_gcode_file
 from hullguard.cli import main as cli_main
-
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
+from tests._helpers import FIXTURES_DIR
 
 
 class TestProcessGcodeFileE2E:

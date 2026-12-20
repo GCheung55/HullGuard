@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import pathlib
 import re
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+from tests._helpers import REPO_ROOT
+
 ORCA_CLOUD_DOC = REPO_ROOT / "docs" / "orca-cloud.md"
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 ORCACLOUD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "publish-orcacloud.yml"

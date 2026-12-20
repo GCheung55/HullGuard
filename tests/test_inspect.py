@@ -13,7 +13,6 @@ import pytest
 from hullguard import (
     HullGuardConfig,
     InspectionReport,
-    LayerStats,
     PipelineStatus,
     analyze_stream,
     compute_layer_flow_multipliers,
@@ -24,32 +23,7 @@ from hullguard import (
     read_3mf_settings,
 )
 from hullguard.cli import main as cli_main
-
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
-
-
-def _layer(
-    index: int,
-    *,
-    z_height: float | None = None,
-    solid_infill_e: float = 0.0,
-    total_solid_e: float | None = None,
-    sparse_infill_e: float = 0.0,
-    bridge_e: float = 0.0,
-    internal_bridge_e: float = 0.0,
-    top_surface_e: float = 0.0,
-) -> LayerStats:
-    return LayerStats(
-        index=index,
-        z_height=z_height if z_height is not None else round((index + 1) * 0.2, 4),
-        layer_height=0.2,
-        solid_infill_e=solid_infill_e,
-        total_solid_e=solid_infill_e if total_solid_e is None else total_solid_e,
-        sparse_infill_e=sparse_infill_e,
-        bridge_e=bridge_e,
-        internal_bridge_e=internal_bridge_e,
-        top_surface_e=top_surface_e,
-    )
+from tests._helpers import FIXTURES_DIR, make_layer
 
 
 def _write_synthetic_3mf(
@@ -74,13 +48,13 @@ class TestDiagnoseLayerFlowMultipliers:
             enable_graduated_flow_decay=True,
         )
         stats = [
-            _layer(0, total_solid_e=20.0),
-            _layer(1, sparse_infill_e=5.0, total_solid_e=0.0),
-            _layer(2, bridge_e=30.0, internal_bridge_e=30.0, total_solid_e=0.0),
-            _layer(3, solid_infill_e=50.0, total_solid_e=50.0),
-            _layer(4, solid_infill_e=50.0, total_solid_e=50.0),
-            _layer(5, solid_infill_e=50.0, total_solid_e=50.0),
-            _layer(6, solid_infill_e=1.0, total_solid_e=40.0, top_surface_e=39.0),
+            make_layer(0, total_solid_e=20.0),
+            make_layer(1, sparse_infill_e=5.0, total_solid_e=0.0),
+            make_layer(2, bridge_e=30.0, internal_bridge_e=30.0, total_solid_e=0.0),
+            make_layer(3, solid_infill_e=50.0, total_solid_e=50.0),
+            make_layer(4, solid_infill_e=50.0, total_solid_e=50.0),
+            make_layer(5, solid_infill_e=50.0, total_solid_e=50.0),
+            make_layer(6, solid_infill_e=1.0, total_solid_e=40.0, top_surface_e=39.0),
         ]
         mults, reasons = diagnose_layer_flow_multipliers(stats, cfg)
         assert mults == compute_layer_flow_multipliers(stats, cfg)

@@ -7,7 +7,6 @@ import json
 import math
 import re
 import tomllib
-from pathlib import Path
 
 import pytest
 
@@ -24,10 +23,11 @@ from hullguard import (
     migrate_config,
 )
 from hullguard.config import DEPRECATED_CONFIG_KEYS, config_validation_metadata
+from tests._helpers import REPO_ROOT
 
 
 def test_version_and_exports() -> None:
-    pyproject_path = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    pyproject_path = REPO_ROOT / "pyproject.toml"
     pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
     project = pyproject["project"]
     assert "version" not in project

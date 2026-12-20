@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 from typing import Any
@@ -12,11 +11,9 @@ import pytest
 playwright_sync = pytest.importorskip("playwright.sync_api")
 
 from hullguard import HullGuardConfig, render_config_ui  # noqa: E402
+from tests._helpers import load_script_module  # noqa: E402
 
 pytestmark = pytest.mark.browser
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-PREVIEW_SCRIPT = REPO_ROOT / "scripts" / "preview_config_ui.py"
 
 
 @pytest.fixture(scope="session")
@@ -381,10 +378,7 @@ def test_cuj4_restore_undo_preset_override_readonly_and_live_theme(page, tmp_pat
 
 
 def test_preview_config_ui_script_output_in_chromium(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
-    spec = importlib.util.spec_from_file_location("hullguard_preview_script", PREVIEW_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    preview = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(preview)
+    preview = load_script_module("hullguard_preview_script", "scripts/preview_config_ui.py")
 
     out_html = tmp_path / "preview_cuj.html"
     rc = preview.main(

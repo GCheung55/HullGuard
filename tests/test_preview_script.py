@@ -2,26 +2,13 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 import webbrowser
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-PREVIEW_SCRIPT = REPO_ROOT / "scripts" / "preview_config_ui.py"
-
-
-def _load_preview_module() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("hullguard_preview_script", PREVIEW_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+from tests._helpers import load_script_module
 
 
 def test_preview_opens_browser_by_default_and_respects_no_open(
@@ -29,7 +16,7 @@ def test_preview_opens_browser_by_default_and_respects_no_open(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    preview = _load_preview_module()
+    preview = load_script_module("hullguard_preview_script", "scripts/preview_config_ui.py")
     opened_urls: list[str] = []
     monkeypatch.setattr(webbrowser, "open", lambda url: opened_urls.append(url) or True)
 
@@ -57,7 +44,7 @@ def test_preview_default_temp_file_creation_with_no_open(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    preview = _load_preview_module()
+    preview = load_script_module("hullguard_preview_script", "scripts/preview_config_ui.py")
     monkeypatch.setattr(webbrowser, "open", lambda _url: AssertionError("should not open"))
 
     rc = preview.main(["--no-open"])
@@ -75,7 +62,7 @@ def test_preview_config_file_inline_json_and_escaping(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    preview = _load_preview_module()
+    preview = load_script_module("hullguard_preview_script", "scripts/preview_config_ui.py")
     monkeypatch.setattr(webbrowser, "open", lambda _url: True)
 
     # 1. File path with UTF-8 BOM + legacy keys + </script>& injection attempt
@@ -118,7 +105,7 @@ def test_preview_config_file_inline_json_and_escaping(
 
 
 def test_preview_context_and_theme_flags(tmp_path: Path) -> None:
-    preview = _load_preview_module()
+    preview = load_script_module("hullguard_preview_script", "scripts/preview_config_ui.py")
     out_file = tmp_path / "preset_dark.html"
     rc = preview.main(
         [
@@ -146,7 +133,7 @@ def test_preview_error_exit_codes(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    preview = _load_preview_module()
+    preview = load_script_module("hullguard_preview_script", "scripts/preview_config_ui.py")
 
     assert preview.main(["--config", "[]", "--no-open"]) == 1
     assert "top-level object" in capsys.readouterr().err

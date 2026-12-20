@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
 
@@ -16,8 +15,7 @@ from hullguard import (
     compute_layer_flow_multipliers,
     rewrite_stream,
 )
-
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
+from tests._helpers import FIXTURES_DIR
 
 
 def _run_pipeline_in_memory(
