@@ -801,3 +801,97 @@ class TestUnflaggedFastPath:
         assert state.cur_y == 6.0
         assert state.in_e == 7.0
         assert state.out_e == 7.0
+
+
+class TestPass1Pass2Equivalence:
+    def test_m82_g90_g91_g92_arcs_wipes_and_prelayer_moves_equivalence(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.80)
+        lines = [
+            "M82\n",
+            "G90\n",
+            "G92 E0\n",
+            # Pre-layer prime line (layer_idx == -1): updates cur_x/cur_y/in_e/out_e
+            "G1 X5.0 Y5.0 E2.0 F1500\n",
+            "G1 X10.0 Y5.0 E4.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            # Stationary at (10, 5) -> neither Pass 1 nor Pass 2 treats as extruding XY
+            "G1 X10.0 Y5.0 E5.0\n",
+            # Linear extruding move: delta_e = 5.0 -> scaled to 4.0
+            "G1 X20.0 Y5.0 E10.0\n",
+            # Full-circle arc returning to (20, 5): delta_e = 3.0 -> scaled to 2.4
+            "G2 X20.0 Y5.0 I2.0 J0.0 E13.0\n",
+            # Wipe block: excluded from both Pass 1 solid_infill_e and Pass 2 scaling
+            ";WIPE_START\n",
+            "G1 X22.0 Y5.0 E14.0\n",
+            ";WIPE_END\n",
+            # G91 relative XYZ while M82 remains active
+            "G91\n",
+            "G1 X0.0 Y0.0 E15.0\n",  # zero relative XY -> not scaled
+            "G1 X5.0 Y0.0 E20.0\n",  # relative XY disp -> delta_e = 5.0 -> scaled to 4.0
+            "G90\n",
+            # G92 resets E and XY in both passes
+            "G92 E0 X0.0 Y0.0\n",
+            "G1 X10.0 Y0.0 E5.0\n",  # delta_e = 5.0 -> scaled to 4.0
+            "; CP TOOLCHANGE START\n",
+            "G1 X20.0 Y0.0 E8.0\n",  # boundary reset -> not solid infill
+        ]
+        orig_stats, reason = analyze_stream(lines, cfg)
+        assert reason is None
+        # Expected solid_infill_e: 5.0 (linear) + 3.0 (arc) + 5.0 (G91) + 5.0 (post-G92) = 18.0
+        assert orig_stats[0].solid_infill_e == pytest.approx(18.0)
+
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, orig_stats, {0: 0.80}, cfg, "1.0.0", counters=counters))
+        assert counters.moves_flow_scaled == 4
+        # Pre-layer moves untouched
+        assert "G1 X5.0 Y5.0 E2.0 F1500\n" in out
+        assert "G1 X10.0 Y5.0 E4.0\n" in out
+        # Stationary move untouched (in_e == out_e == 5.0 before first scaled move)
+        assert "G1 X10.0 Y5.0 E5.0\n" in out
+
+        new_stats, new_reason = analyze_stream(out, cfg)
+        assert new_reason is None
+        assert new_stats[0].solid_infill_e == pytest.approx(18.0 * 0.80, abs=1e-4)
+
+    def test_m83_prelayer_g91_arcs_and_wipes_equivalence(self) -> None:
+        cfg = HullGuardConfig(solid_flow_mult=0.85)
+        lines = [
+            "M83\n",
+            # Pre-layer relative move
+            "G1 X10.0 Y10.0 E2.5 F1800\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            # Repeated XY from pre-layer -> excluded in both passes
+            "G1 X10.0 Y10.0 E1.0\n",
+            # G3 arc with R param -> scaled
+            "G3 X10.0 Y10.0 R3.0 E4.0\n",
+            # Wipe excluded, post-wipe scaled
+            "; WIPE_START\n",
+            "G1 X12.0 Y10.0 E0.5\n",
+            "; WIPE_END\n",
+            "G1 X20.0 Y10.0 E6.0\n",
+            # G91 relative XYZ under M83
+            "G91\n",
+            "G1 X0.0 Y0.0 E1.0\n",  # zero disp -> excluded
+            "G1 X4.0 Y0.0 E10.0\n",  # disp -> scaled
+            "G90\n",
+            "G92 X0.0 Y0.0\n",
+            "G1 X0.0 Y0.0 E1.0\n",  # stationary at reset (0, 0) -> excluded
+        ]
+        orig_stats, reason = analyze_stream(lines, cfg)
+        assert reason is None
+        # Expected solid_infill_e: 4.0 (G3) + 6.0 (post-wipe) + 10.0 (G91) = 20.0
+        assert orig_stats[0].solid_infill_e == pytest.approx(20.0)
+
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, orig_stats, {0: 0.85}, cfg, "1.0.0", counters=counters))
+        assert counters.moves_flow_scaled == 3
+        assert counters.g92_resyncs_emitted == 0
+        assert "G1 X10.0 Y10.0 E2.5 F1800\n" in out
+        assert "G1 X10.0 Y10.0 E1.0\n" in out
+        assert "G1 X0.0 Y0.0 E1.0\n" in out
+
+        new_stats, new_reason = analyze_stream(out, cfg)
+        assert new_reason is None
+        assert new_stats[0].solid_infill_e == pytest.approx(20.0 * 0.85, abs=1e-4)

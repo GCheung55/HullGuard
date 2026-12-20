@@ -8,13 +8,16 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
-from hullguard.models import RewriteState
+from hullguard.models import ExtrusionMode, RewriteState
 
-_FLOAT_RE_STR = r"[+-]?(?:\d+\.?\d*|\.\d+)"
+FLOAT_PATTERN = r"[+-]?(?:\d+\.?\d*|\.\d+)"
+MOTION_COMMANDS: frozenset[str] = frozenset({"G0", "G1", "G2", "G3"})
+EXTRUDING_COMMANDS: frozenset[str] = frozenset({"G1", "G2", "G3"})
+ARC_COMMANDS: frozenset[str] = frozenset({"G2", "G3"})
 
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
-_Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({_FLOAT_RE_STR})")
-_LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({_FLOAT_RE_STR})")
+_Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
+_LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
 _FEATURE_TYPE_RE = re.compile(r"^;\s*(?:TYPE|FEATURE)\s*:\s*(.+?)\s*$")
 _WIPE_START_RE = re.compile(r"^;\s*WIPE_START\b")
 _WIPE_END_RE = re.compile(r"^;\s*WIPE_END\b")
@@ -225,6 +228,72 @@ def parse_line(line: str) -> ParsedLine:
     return ParsedLine(line, code, comment, newline, command)
 
 
+class MotionStep(NamedTuple):
+    """Evaluated extrusion and motion flags for a single `G0`-`G3` command."""
+
+    has_e: bool
+    e_val: float
+    delta_e: float
+    has_xy_disp: bool
+    is_arc: bool
+    is_extruding_xy: bool
+
+
+def apply_comment_directives(state: RewriteState, parsed: ParsedLine) -> None:
+    """Apply feature-type, wipe, and boundary-reset comment directives to `state`."""
+    if parsed.feature_type is not None:
+        state.current_type = parsed.feature_type.casefold()
+        state.in_wipe = False
+    elif parsed.is_wipe_start:
+        state.in_wipe = True
+    elif parsed.is_wipe_end:
+        state.in_wipe = False
+    elif parsed.is_boundary_reset:
+        state.current_type = ""
+        state.in_wipe = False
+
+
+def apply_modal_or_reset(
+    state: RewriteState,
+    command: str,
+    params: Mapping[str, float],
+    *,
+    sync_output_e: bool = False,
+) -> bool:
+    """Apply `M82`/`M83`/`G90`/`G91`/`G92` state transitions; return True if handled."""
+    if command == "M82":
+        state.extrusion_mode = ExtrusionMode.ABSOLUTE
+        state.explicit_e_mode = True
+        return True
+    if command == "M83":
+        state.extrusion_mode = ExtrusionMode.RELATIVE
+        state.explicit_e_mode = True
+        return True
+    if command == "G90":
+        state.xyz_relative = False
+        if not state.explicit_e_mode:
+            state.extrusion_mode = ExtrusionMode.ABSOLUTE
+        return True
+    if command == "G91":
+        state.xyz_relative = True
+        if not state.explicit_e_mode:
+            state.extrusion_mode = ExtrusionMode.RELATIVE
+        return True
+    if command == "G92":
+        if "E" in params:
+            e_reset = params["E"]
+            state.in_e = e_reset
+            if sync_output_e:
+                state.out_e = e_reset
+                state.needs_m82_resync = False
+        if "X" in params:
+            state.cur_x = params["X"]
+        if "Y" in params:
+            state.cur_y = params["Y"]
+        return True
+    return False
+
+
 def apply_motion_xy(state: RewriteState, params: Mapping[str, float]) -> bool:
     """Evaluate XY displacement and update `state.cur_x` / `state.cur_y` on `G0`-`G3`."""
     x_val = params.get("X")
@@ -246,3 +315,36 @@ def apply_motion_xy(state: RewriteState, params: Mapping[str, float]) -> bool:
     if y_val is not None:
         state.cur_y = y_val
     return has_xy_disp
+
+
+def apply_motion_step(
+    state: RewriteState,
+    command: str,
+    params: Mapping[str, float],
+) -> MotionStep:
+    """Update motion state (`in_e`, `cur_x`, `cur_y`) and classify extrusion for `G0`-`G3`."""
+    has_e = "E" in params
+    e_val = 0.0
+    delta_e = 0.0
+    if has_e:
+        e_val = params["E"]
+        if state.extrusion_mode is ExtrusionMode.RELATIVE:
+            delta_e = e_val
+            state.in_e += e_val
+        else:
+            delta_e = e_val - state.in_e
+            state.in_e = e_val
+
+    has_xy_disp = apply_motion_xy(state, params)
+    is_arc = command in ARC_COMMANDS and ("I" in params or "J" in params or "R" in params)
+    is_extruding_xy = (
+        command in EXTRUDING_COMMANDS and has_e and delta_e > 0.0 and (is_arc or has_xy_disp)
+    )
+    return MotionStep(
+        has_e=has_e,
+        e_val=e_val,
+        delta_e=delta_e,
+        has_xy_disp=has_xy_disp,
+        is_arc=is_arc,
+        is_extruding_xy=is_extruding_xy,
+    )

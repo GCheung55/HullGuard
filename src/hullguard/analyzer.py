@@ -8,9 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hullguard.config import HullGuardConfig
-from hullguard.models import ExtrusionMode, LayerStats, RewriteState
+from hullguard.models import LayerStats, RewriteState
 from hullguard.parser import (
-    apply_motion_xy,
+    MOTION_COMMANDS,
+    apply_comment_directives,
+    apply_modal_or_reset,
+    apply_motion_step,
     is_thumbnail_end_line,
     is_thumbnail_start_line,
     parse_line,
@@ -20,9 +23,6 @@ _BRIDGE_TYPES: frozenset[str] = frozenset({"bridge", "internal bridge"})
 _INTERNAL_BRIDGE_TYPE: str = "internal bridge"
 _SPARSE_TYPE: str = "sparse infill"
 _TOP_SURFACE_TYPE: str = "top surface"
-_MOTION_COMMANDS: frozenset[str] = frozenset({"G0", "G1", "G2", "G3"})
-_EXTRUDING_COMMANDS: frozenset[str] = frozenset({"G1", "G2", "G3"})
-_ARC_COMMANDS: frozenset[str] = frozenset({"G2", "G3"})
 
 _BINARY_SKIP_REASON = "Binary G-code (.bgcode) is unsupported"
 _SENTINEL_SKIP_REASON = "Already processed by HullGuard"
@@ -151,36 +151,15 @@ def analyze_stream_with_header(
                     current_layer.z_height = parsed.z_height
                 if parsed.layer_height is not None:
                     current_layer.layer_height = parsed.layer_height
-                if parsed.feature_type is not None:
-                    state.current_type = parsed.feature_type.casefold()
-                    state.in_wipe = False
-                elif parsed.is_wipe_start:
-                    state.in_wipe = True
-                elif parsed.is_wipe_end:
-                    state.in_wipe = False
-                elif parsed.is_boundary_reset:
-                    state.current_type = ""
-                    state.in_wipe = False
+                apply_comment_directives(state, parsed)
             continue
 
         cmd = parsed.command
         params = parsed.params
 
-        if cmd == "M82":
-            state.extrusion_mode = ExtrusionMode.ABSOLUTE
-            state.explicit_e_mode = True
-        elif cmd == "M83":
-            state.extrusion_mode = ExtrusionMode.RELATIVE
-            state.explicit_e_mode = True
-        elif cmd == "G90":
-            state.xyz_relative = False
-            if not state.explicit_e_mode:
-                state.extrusion_mode = ExtrusionMode.ABSOLUTE
-        elif cmd == "G91":
-            state.xyz_relative = True
-            if not state.explicit_e_mode:
-                state.extrusion_mode = ExtrusionMode.RELATIVE
-        elif cmd == "M200":
+        if apply_modal_or_reset(state, cmd, params):
+            continue
+        if cmd == "M200":
             if params.get("D", 0.0) > 0.0:
                 if current_layer is None:
                     deferred_m200_reason = _M200_SKIP_REASON
@@ -191,35 +170,11 @@ def analyze_stream_with_header(
                         has_sentinel=has_sentinel,
                         line_ending=line_ending or "\n",
                     )
-        elif cmd == "G92":
-            if "E" in params:
-                e_reset = params["E"]
-                state.in_e = e_reset
-                state.out_e = e_reset
-                state.needs_m82_resync = False
-            if "X" in params:
-                state.cur_x = params["X"]
-            if "Y" in params:
-                state.cur_y = params["Y"]
-        elif cmd in _MOTION_COMMANDS:
-            has_e = "E" in params
-            delta_e = 0.0
-            if has_e:
-                e_val = params["E"]
-                if state.extrusion_mode is ExtrusionMode.RELATIVE:
-                    delta_e = e_val
-                    state.in_e += e_val
-                else:
-                    delta_e = e_val - state.in_e
-                    state.in_e = e_val
+        elif cmd in MOTION_COMMANDS:
+            step = apply_motion_step(state, cmd, params)
 
-            has_xy_disp = apply_motion_xy(state, params)
-            is_arc = cmd in _ARC_COMMANDS and ("I" in params or "J" in params or "R" in params)
-            is_extruding_xy = (
-                cmd in _EXTRUDING_COMMANDS and has_e and delta_e > 0.0 and (is_arc or has_xy_disp)
-            )
-
-            if current_layer is not None and is_extruding_xy and not state.in_wipe:
+            if current_layer is not None and step.is_extruding_xy and not state.in_wipe:
+                delta_e = step.delta_e
                 ctype = state.current_type
                 if ctype in target_solid_set and ctype not in excluded_surface_set:
                     current_layer.solid_infill_e += delta_e
