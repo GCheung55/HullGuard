@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.browser
 
 
 @pytest.fixture(scope="session")
-def browser():  # type: ignore[no-untyped-def]
+def browser() -> Iterator[Any]:
     with playwright_sync.sync_playwright() as p:
         chromium = p.chromium.launch(headless=True)
         try:
@@ -27,7 +28,7 @@ def browser():  # type: ignore[no-untyped-def]
 
 
 @pytest.fixture()
-def page(browser):  # type: ignore[no-untyped-def]
+def page(browser: Any) -> Iterator[Any]:
     context = browser.new_context()
     pg = context.new_page()
     try:
@@ -36,7 +37,7 @@ def page(browser):  # type: ignore[no-untyped-def]
         context.close()
 
 
-def _disable_switch_transitions(page) -> None:  # type: ignore[no-untyped-def]
+def _disable_switch_transitions(page: Any) -> None:
     page.add_style_tag(content=".hg-switch, .hg-switch-thumb { transition: none !important; }")
 
 
@@ -120,7 +121,7 @@ def _mount_config_ui_with_orca_bridge(
     return ui_file
 
 
-def test_all_five_switches_toggle_aria_checked_and_computed_styles(page) -> None:  # type: ignore[no-untyped-def]
+def test_all_five_switches_toggle_aria_checked_and_computed_styles(page: Any) -> None:
     page.set_content(render_config_ui())
     _disable_switch_transitions(page)
 
@@ -172,7 +173,7 @@ def test_all_five_switches_toggle_aria_checked_and_computed_styles(page) -> None
         assert after_second == before
 
 
-def test_solid_flow_mult_bidirectional_slider_and_text_sync(page) -> None:  # type: ignore[no-untyped-def]
+def test_solid_flow_mult_bidirectional_slider_and_text_sync(page: Any) -> None:
     page.set_content(render_config_ui())
 
     num_input = page.locator("#field-solid_flow_mult")
@@ -222,7 +223,7 @@ def test_solid_flow_mult_bidirectional_slider_and_text_sync(page) -> None:  # ty
     assert "Flow multiplier is 1.00" in page.locator("#banners-region").inner_text()
 
 
-def test_cuj2_live_validation_int_nonempty_and_disjoint_overlap(page) -> None:  # type: ignore[no-untyped-def]
+def test_cuj2_live_validation_int_nonempty_and_disjoint_overlap(page: Any) -> None:
     page.set_content(render_config_ui())
 
     prop_input = page.locator("#field-propagate_layers")
@@ -313,7 +314,9 @@ def test_cuj3_and_cuj5_legacy_migration_wrong_type_auto_expand_and_save(
     assert saved["target_solid_types"] == ["Internal solid infill"]
 
 
-def test_cuj4_restore_undo_preset_override_readonly_and_live_theme(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_cuj4_restore_undo_preset_override_readonly_and_live_theme(
+    page: Any, tmp_path: Path
+) -> None:
     # 1. Global dialog: Restore Defaults + Undo + Undo dismissal on subsequent edit
     page.set_content(render_config_ui())
     mult = page.locator("#field-solid_flow_mult")
@@ -377,7 +380,7 @@ def test_cuj4_restore_undo_preset_override_readonly_and_live_theme(page, tmp_pat
         ctx2.close()
 
 
-def test_preview_config_ui_script_output_in_chromium(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_preview_config_ui_script_output_in_chromium(page: Any, tmp_path: Path) -> None:
     preview = load_script_module("hullguard_preview_script", "scripts/preview_config_ui.py")
 
     out_html = tmp_path / "preview_cuj.html"
@@ -407,7 +410,7 @@ def test_preview_config_ui_script_output_in_chromium(page, tmp_path: Path) -> No
     assert page.locator("#btn-save").is_disabled()
 
 
-def test_m82_resync_select_custom_styling_and_interaction(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_m82_resync_select_custom_styling_and_interaction(page: Any, tmp_path: Path) -> None:
     _mount_config_ui_with_orca_bridge(page, tmp_path, "ui_select.html")
     page.add_style_tag(content=".hg-select, .hg-select-chevron { transition: none !important; }")
 
@@ -480,7 +483,7 @@ def test_m82_resync_select_custom_styling_and_interaction(page, tmp_path: Path) 
     assert chevron.evaluate("el => getComputedStyle(el).opacity") == "0.45"
 
 
-def test_header_brand_icon_renders_in_light_and_dark_themes(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_header_brand_icon_renders_in_light_and_dark_themes(page: Any, tmp_path: Path) -> None:
     _mount_config_ui_with_orca_bridge(page, tmp_path, "ui_icon.html")
 
     icon = page.locator(".hg-header-brand .hg-brand-icon")
