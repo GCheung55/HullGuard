@@ -377,3 +377,240 @@ class TestFlowAttenuationAndM82Sync:
         assert "G1 X50 Y20 E9.00000 F4200\n" in out
         assert "G1 X10 Y10 E1.0 F6000\n" in out
         assert "G1 X10 Y10 E1.0 F2400\n" in out
+
+
+class TestUnflaggedFastPath:
+    def test_m82_unflagged_to_flagged_in_e_and_split_xy_carryover(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X10.0 F3000\n",
+            "G1 Y20.0\n",
+            "G1 X15.0 E8.5 ; comment with Y99 E99\n",
+            "G1 Y25.0 ; no E token here\n",
+            "M106 S255\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X15.0 Y25.0 E10.0\n",  # Same XY as end of L0 -> zero XY disp, NOT scaled
+            "G1 X30.0 Y25.0 E20.0\n",  # delta_e = 10.0 -> scaled to 9.0 -> out_e = 19.0
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {1: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert counters.moves_flow_scaled == 1
+        assert "G1 X15.0 E8.5 ; comment with Y99 E99\n" in out
+        assert "G1 Y25.0 ; no E token here\n" in out
+        assert "G1 X15.0 Y25.0 E10.0\n" in out
+        assert "G1 X30.0 Y25.0 E19.00000\n" in out
+
+    def test_repeated_xy_coordinates_across_unflagged_to_flagged_boundary_m83(self) -> None:
+        cfg = HullGuardConfig(solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X10.0 Y10.0 E1.0\n",
+            "G1 X42.0 Y17.5 E1.2\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X42.0 Y17.5 E2.0\n",  # Repeated XY -> not scaled
+            "G1 X50.0 Y17.5 E2.0\n",  # XY disp -> scaled to 1.80000
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {1}, cfg, "1.0.0", counters=counters))
+
+        assert counters.moves_flow_scaled == 1
+        assert "G1 X42.0 Y17.5 E2.0\n" in out
+        assert "G1 X50.0 Y17.5 E1.80000\n" in out
+
+    def test_mid_stream_mode_switches_and_line_numbered_commands_in_unflagged_layer(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G90\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X10.0 Y10.0 E5.0\n",
+            "G91\n",  # relative XYZ -> fast path disabled
+            "G1 X5.0 Y0.0 E6.0\n",  # cur_x=15.0, cur_y=10.0, in_e=6.0
+            "G90\n",  # back to absolute XYZ
+            "N10 G92 E2.0\n",  # line-numbered G92 reset -> in_e=2.0, out_e=2.0
+            "M83\n",
+            "G1 X20.0 Y10.0 E1.0\n",
+            "M82\n",
+            "G92 E10.0\n",
+            "G1 X25.0 Y10.0 E12.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X25.0 Y10.0 E14.0\n",  # repeated XY (25, 10) -> NOT scaled, in_e=14, out_e=14
+            "G1 X35.0 Y10.0 E24.0\n",  # delta_e=10 -> scaled to 9 -> out_e=23.00000
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {1: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert counters.moves_flow_scaled == 1
+        assert "G1 X25.0 Y10.0 E14.0\n" in out
+        assert "G1 X35.0 Y10.0 E23.00000\n" in out
+
+    def test_offset_propagate_carryover_and_g92_reset_reenables_fast_path(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E10.0\n",  # out_e = 9.0, in_e = 10.0 (offset = -1.0)
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, < max_flagged_layer)
+            ";TYPE:Sparse infill\n",
+            "G1 X30 Y10 E15.0\n",  # offset active -> shifted to E14.00000
+            "G92 E0\n",  # clears offset -> fast path re-enabled
+            "G1 X35 Y10 E2.0\n",  # fast path (skipped)
+            "G1 X40 Y10 E5.0\n",  # fast path (lazily resolved at L2 entry)
+            ";LAYER_CHANGE\n",  # layer 2 (flagged)
+            ";TYPE:Internal solid infill\n",
+            "G1 X50 Y10 E15.0\n",  # delta=10 * 0.9 = 9 -> out_e=14.00000 (offset = -1.0)
+            ";LAYER_CHANGE\n",  # layer 3 (unflagged, > max_flagged_layer)
+            ";TYPE:Outer wall\n",
+            "G1 X60 Y10 E20.0\n",  # offset active -> shifted to E19.00000
+            "G92 E0\n",  # clears offset -> enters tail passthrough
+            "G1 X70 Y10 E4.0\n",  # tail passthrough (never parsed)
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {0: 0.90, 2: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert counters.moves_flow_scaled == 2
+        assert counters.g92_resyncs_emitted == 0
+        assert "G1 X20 Y10 E9.00000\n" in out
+        assert "G1 X30 Y10 E14.00000\n" in out
+        assert "G1 X35 Y10 E2.0\n" in out
+        assert "G1 X40 Y10 E5.0\n" in out
+        assert "G1 X50 Y10 E14.00000\n" in out
+        assert "G1 X60 Y10 E19.00000\n" in out
+        assert "G1 X70 Y10 E4.0\n" in out
+
+        # Offset-active moves were parsed; interior fast-path and tail moves were not
+        assert "G1 X30 Y10 E15.0\n" in parsed_lines
+        assert "G1 X60 Y10 E20.0\n" in parsed_lines
+        assert "G1 X35 Y10 E2.0\n" not in parsed_lines
+        assert "G1 X70 Y10 E4.0\n" not in parsed_lines
+
+    def test_emit_debug_comments_and_thumbnails_in_tail_passthrough(self) -> None:
+        cfg = HullGuardConfig(emit_debug_comments=True, solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E10.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X20 Y10 E1.0\n",
+            "; THUMBNAIL_BLOCK_START\n",
+            ";LAYER_CHANGE\n",  # fake layer change inside thumbnail must be ignored
+            "; THUMBNAIL_BLOCK_END\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X30 Y10 E2.0\n",
+        ]
+        stats, _ = analyze_stream(lines, cfg)
+        out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
+
+        debug_lines = [ln for ln in out if ln.startswith("; HULLGUARD_DEBUG ")]
+        assert debug_lines == [
+            "; HULLGUARD_DEBUG layer=0 flagged=1 solid_e=10.000 mult=0.900\n",
+            "; HULLGUARD_DEBUG layer=1 flagged=0 solid_e=0.000 mult=1.000\n",
+            "; HULLGUARD_DEBUG layer=2 flagged=0 solid_e=0.000 mult=1.000\n",
+        ]
+        assert "; THUMBNAIL_BLOCK_START\n" in out
+        assert "; THUMBNAIL_BLOCK_END\n" in out
+
+    def test_empty_flagged_layers_tail_passthrough_preserves_sentinel_and_lines(self) -> None:
+        cfg = HullGuardConfig(emit_debug_comments=False)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X10 Y10 E1.0\n",
+            ";LAYER_CHANGE\n",
+            "G1 X20 Y10 E2.0\n",
+        ]
+        out = list(rewrite_stream(lines, [], set(), cfg, "1.0.0"))
+        assert out[0] == "M83\n"
+        assert out[1] == f"; HULLGUARD_APPLIED v1.0.0 cfg={cfg.config_hash()}\n"
+        assert out[2:] == lines[1:]
+
+    @pytest.mark.parametrize("mode", ["M82", "M83"])
+    def test_parse_line_skipped_for_unflagged_motion_moves_regression(
+        self, mode: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        l0_moves = [
+            f"G1 X{i + 1}.0 Y10.0 E{(i + 1) * 1.0 if mode == 'M82' else 1.0:.1f}\n"
+            for i in range(10)
+        ]
+        l2_moves = [
+            f"G1 X{i + 1}.0 Y30.0 E{30.0 + (i + 1) * 1.0 if mode == 'M82' else 1.0:.1f}\n"
+            for i in range(10)
+        ]
+        lines = [
+            f"{mode}\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            *l0_moves,
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            f"G1 X20.0 Y20.0 E{'20.0' if mode == 'M82' else '10.0'}\n",
+            f"G1 X30.0 Y20.0 E{'30.0' if mode == 'M82' else '10.0'}\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            *l2_moves,
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {1: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert counters.moves_flow_scaled == 2
+        if mode == "M82":
+            assert counters.g92_resyncs_emitted == 1
+            assert "G1 X20.0 Y20.0 E19.00000\n" in out
+            assert "G1 X30.0 Y20.0 E28.00000\n" in out
+            assert "G92 E30.00000\n" in out
+        else:
+            assert counters.g92_resyncs_emitted == 0
+            assert "G1 X20.0 Y20.0 E9.00000\n" in out
+            assert "G1 X30.0 Y20.0 E9.00000\n" in out
+
+        # None of the interior unflagged motion moves in layer 0 (0..8) were parsed
+        for move in l0_moves[:-1]:
+            assert move not in parsed_lines
+        # None of the tail unflagged motion moves in layer 2 were parsed
+        for move in l2_moves:
+            assert move not in parsed_lines
