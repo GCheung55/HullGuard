@@ -17,8 +17,7 @@ from hullguard import (
 )
 from hullguard.analyzer import analyze_stream_with_header
 from hullguard.parser import _normalize_opcode, is_thumbnail_end_line, is_thumbnail_start_line
-
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
+from tests._helpers import FIXTURES_DIR
 
 
 class TestParseLine:

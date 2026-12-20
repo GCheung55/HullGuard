@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
+from tests._helpers import FIXTURES_DIR
 
 
 @dataclass
