@@ -21,6 +21,11 @@ from hullguard.parser import (
 )
 
 _FLOAT_PATTERN = r"[+-]?(?:\d+\.?\d*|\.\d+)"
+_E_PARAM_RE: re.Pattern[str] = re.compile(
+    rf"(?<=\s)E{_FLOAT_PATTERN}(?=\s|$|\*)",
+    re.IGNORECASE,
+)
+_PARAM_RE_CACHE: dict[str, re.Pattern[str]] = {"E": _E_PARAM_RE}
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
 _MOTION_COMMANDS: frozenset[str] = frozenset({"G0", "G1", "G2", "G3"})
 _EXTRUDING_COMMANDS: frozenset[str] = frozenset({"G1", "G2", "G3"})
@@ -115,14 +120,14 @@ def _emit_tail_passthrough(
 
 
 def _replace_param_token(code: str, letter: str, formatted_val: str) -> str:
-    pattern = rf"(?<=\s){re.escape(letter)}{_FLOAT_PATTERN}(?=\s|$|\*)"
-    return re.sub(
-        pattern,
-        f"{letter}{formatted_val}",
-        code,
-        count=1,
-        flags=re.IGNORECASE,
-    )
+    pattern = _PARAM_RE_CACHE.get(letter)
+    if pattern is None:
+        pattern = re.compile(
+            rf"(?<=\s){re.escape(letter)}{_FLOAT_PATTERN}(?=\s|$|\*)",
+            re.IGNORECASE,
+        )
+        _PARAM_RE_CACHE[letter] = pattern
+    return pattern.sub(f"{letter}{formatted_val}", code, count=1)
 
 
 def _should_flush_local_g92(
