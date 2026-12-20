@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -24,6 +25,13 @@ _RELEVANT_3MF_KEYS: tuple[str, ...] = (
     "use_relative_e_distances",
     "gcode_flavor",
 )
+
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _sanitize_terminal_text(value: object) -> str:
+    """Escape C0, DEL, and C1 control characters before printing untrusted text to a terminal."""
+    return _CONTROL_CHAR_RE.sub(lambda match: f"\\x{ord(match.group(0)):02x}", str(value))
 
 
 @dataclass(frozen=True)
@@ -228,7 +236,7 @@ def inspect_gcode_file(
 def format_inspection_report(report: InspectionReport, *, all_layers: bool = False) -> str:
     """Format an `InspectionReport` into a human-readable diagnostic summary and table."""
     lines = [
-        f"File: {report.gcode_path}",
+        f"File: {_sanitize_terminal_text(report.gcode_path)}",
         f"Status: {report.status} ({report.reason})",
         (
             f"Sentinel: {'present' if report.has_sentinel else 'absent'} | "
@@ -244,9 +252,12 @@ def format_inspection_report(report: InspectionReport, *, all_layers: bool = Fal
     ]
 
     if report.project_settings_warning is not None:
-        lines.append(f".3mf warning: {report.project_settings_warning}")
+        lines.append(f".3mf warning: {_sanitize_terminal_text(report.project_settings_warning)}")
     elif report.project_settings:
-        pairs = ", ".join(f"{k}={v}" for k, v in report.project_settings.items())
+        pairs = ", ".join(
+            f"{_sanitize_terminal_text(k)}={_sanitize_terminal_text(v)}"
+            for k, v in report.project_settings.items()
+        )
         lines.append(f".3mf settings: {pairs}")
 
     if not report.layers:

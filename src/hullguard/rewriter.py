@@ -97,7 +97,11 @@ def rewrite_stream(
                 in_thumbnail = False
             yield raw_line
             continue
-        if is_thumbnail_start_line(raw_line):
+        if (
+            raw_line
+            and (raw_line[0] == ";" or raw_line[0].isspace())
+            and is_thumbnail_start_line(raw_line)
+        ):
             in_thumbnail = True
             yield raw_line
             continue

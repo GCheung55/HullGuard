@@ -12,6 +12,7 @@ import pytest
 
 from hullguard import (
     HullGuardConfig,
+    InspectionReport,
     LayerStats,
     PipelineStatus,
     analyze_stream,
@@ -211,6 +212,61 @@ class TestInspectGcodeFile:
         assert "  ..." not in full
         assert "Layer  " in full
 
+    def test_format_sanitizes_control_characters_and_preserves_unicode(self) -> None:
+        report = InspectionReport(
+            gcode_path="/tmp/café_日本語\x1b[31m\r\n\x7f\x9b.gcode",
+            status="ready",
+            reason="Ready to apply HullGuard mitigations",
+            has_sentinel=False,
+            line_ending="LF",
+            layers_analyzed=0,
+            layers_flagged=(),
+            layers_protected=(),
+            estimated_total_e_delta=0.0,
+            layers=(),
+            project_settings={
+                "gcode_flavor": "klipper\x1b[31mINJECTED\x1b[0m",
+                "sparse_infill_pattern": "gyroid\rSPOOFED_LINE",
+                "layer_height": "0.2\nFAKE_LINE",
+                "wall_loops\x7f": 3,
+                "infill_combination": True,
+                "top_shell_layers": ["5", "日本語\x9b31m"],
+                "bottom_shell_layers": {"nested": "value"},
+            },
+            project_settings_warning=None,
+        )
+        formatted = format_inspection_report(report)
+        for line in formatted.splitlines():
+            assert all(not (0x00 <= ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F) for ch in line)
+
+        assert "café_日本語\\x1b[31m\\x0d\\x0a\\x7f\\x9b.gcode" in formatted
+        assert "gcode_flavor=klipper\\x1b[31mINJECTED\\x1b[0m" in formatted
+        assert "sparse_infill_pattern=gyroid\\x0dSPOOFED_LINE" in formatted
+        assert "layer_height=0.2\\x0aFAKE_LINE" in formatted
+        assert "wall_loops\\x7f=3" in formatted
+        assert "infill_combination=True" in formatted
+        assert "日本語" in formatted
+        assert "bottom_shell_layers={'nested': 'value'}" in formatted
+
+        warning_report = InspectionReport(
+            gcode_path="sample.gcode",
+            status="skipped",
+            reason="No layer markers found",
+            has_sentinel=False,
+            line_ending="LF",
+            layers_analyzed=0,
+            layers_flagged=(),
+            layers_protected=(),
+            estimated_total_e_delta=0.0,
+            layers=(),
+            project_settings={},
+            project_settings_warning="Bad archive: evil\x1b[2J\r\n\x9b.3mf",
+        )
+        formatted_warning = format_inspection_report(warning_report)
+        assert ".3mf warning: Bad archive: evil\\x1b[2J\\x0d\\x0a\\x9b.3mf" in formatted_warning
+        for line in formatted_warning.splitlines():
+            assert all(not (0x00 <= ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F) for ch in line)
+
 
 class TestCliInspect:
     def test_cli_inspect_table_json_3mf_and_errors(
@@ -282,6 +338,63 @@ class TestCliInspect:
     )
     def test_invalid_inspect_cli_flags_exit_code_2(self, bad_argv: list[str]) -> None:
         assert cli_main(bad_argv) == 2
+
+    def test_cli_inspect_sanitizes_3mf_control_chars_in_text_output(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        crafted_3mf = tmp_path / "crafted.3mf"
+        _write_synthetic_3mf(
+            crafted_3mf,
+            settings={
+                "gcode_flavor": "klipper\x1b[31mINJECTED_MARKER\x1b[0m",
+                "sparse_infill_pattern": "gyroid\rSPOOFED_LINE",
+                "layer_height": "0.2\nSPOOFED_NEWLINE",
+                "wall_loops": "3\x9b31m",
+                "sparse_infill_density": "15% — 日本語",
+            },
+        )
+
+        rc = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(crafted_3mf),
+            ]
+        )
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert ".3mf settings:" in out
+        assert "\x1b" not in out
+        assert "\r" not in out
+        assert "\x9b" not in out
+        assert "\x7f" not in out
+        assert "klipper\\x1b[31mINJECTED_MARKER\\x1b[0m" in out
+        assert "gyroid\\x0dSPOOFED_LINE" in out
+        assert "0.2\\x0aSPOOFED_NEWLINE" in out
+        assert "3\\x9b31m" in out
+        assert "15% — 日本語" in out
+        for line in out.splitlines():
+            assert all(not (0x00 <= ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F) for ch in line)
+
+        # --json mode preserves structured values cleanly via JSON escaping
+        rc_json = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(crafted_3mf),
+                "--json",
+            ]
+        )
+        assert rc_json == 0
+        json_out = capsys.readouterr().out
+        assert "\x1b" not in json_out
+        payload = json.loads(json_out)
+        assert payload["project_settings"]["gcode_flavor"] == (
+            "klipper\x1b[31mINJECTED_MARKER\x1b[0m"
+        )
+        assert payload["project_settings"]["sparse_infill_pattern"] == "gyroid\rSPOOFED_LINE"
 
 
 class TestInspectSinglePassPreflight:

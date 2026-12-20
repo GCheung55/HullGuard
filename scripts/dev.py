@@ -405,12 +405,16 @@ def check_docs(*, repo_root: Path = REPO_ROOT) -> int:
     return len(doc_files)
 
 
-def run_tests(*, repo_root: Path = REPO_ROOT) -> None:
+def run_tests(*, repo_root: Path = REPO_ROOT, coverage: bool = False) -> None:
     """Run pytest and the CLI `--verify-idempotent` smoke test."""
     py = resolve_python(repo_root)
     env = _src_pythonpath_env(repo_root)
+    pytest_cmd = [str(py), "-m", "pytest"]
+    if coverage:
+        pytest_cmd.extend(["--cov=hullguard", "--cov-report=term-missing", "--cov-report=xml"])
+    pytest_cmd.extend(["-q", "tests/"])
     subprocess.run(
-        [str(py), "-m", "pytest", "-q", "tests/"],
+        pytest_cmd,
         cwd=repo_root,
         env=env,
         check=True,
@@ -446,7 +450,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("test", help="Run pytest and CLI idempotency smoke test.")
+    test_p = sub.add_parser("test", help="Run pytest and CLI idempotency smoke test.")
+    test_p.add_argument(
+        "--coverage",
+        action="store_true",
+        help="Run pytest with coverage reporting and generate coverage.xml.",
+    )
 
     build_p = sub.add_parser("build", help="Build pure-Python wheel into dist/.")
     build_p.add_argument(
@@ -506,7 +515,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.command == "test":
-            run_tests(repo_root=REPO_ROOT)
+            run_tests(repo_root=REPO_ROOT, coverage=args.coverage)
             return 0
         if args.command == "build":
             wheel = build_wheel(repo_root=REPO_ROOT, offline=not args.online)
