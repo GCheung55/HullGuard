@@ -1,4 +1,4 @@
-"""Dialect-safe G-code lexer and shared motion state helpers for HullGuard."""
+"""Dialect-safe stateless G-code lexer for HullGuard."""
 
 from __future__ import annotations
 
@@ -8,13 +8,11 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
-from hullguard.models import RewriteState
-
-_FLOAT_RE_STR = r"[+-]?(?:\d+\.?\d*|\.\d+)"
+FLOAT_PATTERN = r"[+-]?(?:\d+\.?\d*|\.\d+)"
 
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
-_Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({_FLOAT_RE_STR})")
-_LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({_FLOAT_RE_STR})")
+_Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
+_LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
 _FEATURE_TYPE_RE = re.compile(r"^;\s*(?:TYPE|FEATURE)\s*:\s*(.+?)\s*$")
 _WIPE_START_RE = re.compile(r"^;\s*WIPE_START\b")
 _WIPE_END_RE = re.compile(r"^;\s*WIPE_END\b")
@@ -223,26 +221,3 @@ def parse_line(line: str) -> ParsedLine:
         return ParsedLine(line, code, comment, newline, command, params)
 
     return ParsedLine(line, code, comment, newline, command)
-
-
-def apply_motion_xy(state: RewriteState, params: Mapping[str, float]) -> bool:
-    """Evaluate XY displacement and update `state.cur_x` / `state.cur_y` on `G0`-`G3`."""
-    x_val = params.get("X")
-    y_val = params.get("Y")
-
-    if state.xyz_relative:
-        has_xy_disp = (x_val is not None and x_val != 0.0) or (y_val is not None and y_val != 0.0)
-        if x_val is not None:
-            state.cur_x = (state.cur_x if state.cur_x is not None else 0.0) + x_val
-        if y_val is not None:
-            state.cur_y = (state.cur_y if state.cur_y is not None else 0.0) + y_val
-        return has_xy_disp
-
-    has_xy_disp = (x_val is not None and (state.cur_x is None or x_val != state.cur_x)) or (
-        y_val is not None and (state.cur_y is None or y_val != state.cur_y)
-    )
-    if x_val is not None:
-        state.cur_x = x_val
-    if y_val is not None:
-        state.cur_y = y_val
-    return has_xy_disp
