@@ -8,9 +8,13 @@ import pytest
 
 from hullguard import (
     HullGuardConfig,
+    PipelineStatus,
     analyze_stream,
     parse_line,
+    process_gcode_file,
+    rewrite_stream,
 )
+from hullguard.parser import is_thumbnail_end_line, is_thumbnail_start_line
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -295,3 +299,137 @@ class TestAnalyzeStreamEdgeCases:
         ]
         stats, _ = analyze_stream(lines, HullGuardConfig())
         assert stats[0].solid_infill_e == pytest.approx(16.0)
+
+
+class TestThumbnailHelpers:
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "; THUMBNAIL_BLOCK_START\n",
+            ";THUMBNAIL_BLOCK_START\r\n",
+            "; thumbnail begin 16x16 64\n",
+            ";thumbnail begin 96x96 128\n",
+            "   ; THUMBNAIL_BLOCK_START\n",
+            "\t; thumbnail begin 16x16 64\n",
+            " \t ;   THUMBNAIL_BLOCK_START\n",
+        ],
+    )
+    def test_is_thumbnail_start_line_matches_valid_markers(self, line: str) -> None:
+        assert is_thumbnail_start_line(line) is True
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "",
+            "\n",
+            "\r\n",
+            "   \t\n",
+            "G1 X10 Y10 E0.5\n",
+            "  G1 X10 Y10 E0.5\n",
+            "; LAYER_CHANGE\n",
+            "  ; regular comment\n",
+            "; thumbnail_block_start\n",
+            "; THUMBNAIL BEGIN 16x16 64\n",
+            "G1 X10 ; THUMBNAIL_BLOCK_START\n",
+        ],
+    )
+    def test_is_thumbnail_start_line_rejects_non_markers(self, line: str) -> None:
+        assert is_thumbnail_start_line(line) is False
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "; THUMBNAIL_BLOCK_END\n",
+            ";THUMBNAIL_BLOCK_END\r\n",
+            "; thumbnail end\n",
+            ";thumbnail end\n",
+            "  ; THUMBNAIL_BLOCK_END\n",
+            "\t; thumbnail end\n",
+        ],
+    )
+    def test_is_thumbnail_end_line_matches_valid_markers(self, line: str) -> None:
+        assert is_thumbnail_end_line(line) is True
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "",
+            "\n",
+            "\r\n",
+            "   \t\n",
+            "G1 X10 Y10 E0.5\n",
+            "  G1 X10 Y10 E0.5\n",
+            "; LAYER_CHANGE\n",
+            "  ; regular comment\n",
+            "; thumbnail_block_end\n",
+            "; THUMBNAIL END\n",
+            "G1 X10 ; THUMBNAIL_BLOCK_END\n",
+        ],
+    )
+    def test_is_thumbnail_end_line_rejects_non_markers(self, line: str) -> None:
+        assert is_thumbnail_end_line(line) is False
+
+    def test_indented_and_footer_thumbnail_blocks_skipped_across_pipeline(
+        self, tmp_path: Path
+    ) -> None:
+        lines = [
+            "; header start\n",
+            "  ; THUMBNAIL_BLOCK_START\n",
+            "; HULLGUARD_APPLIED v9.9.9 cfg=fake\n",
+            ";LAYER_CHANGE\n",
+            "  ; THUMBNAIL_BLOCK_END\n",
+            "",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.2\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X30 Y10 E4.0\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.4\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X50 Y10 E24.0\n",
+            "\t; thumbnail begin 16x16 64\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X99 Y99 E100.0\n",
+            "\t; thumbnail end\n",
+            "; footer end\n",
+        ]
+        cfg = HullGuardConfig()
+
+        stats, skip_reason = analyze_stream(lines, cfg)
+        assert skip_reason is None
+        assert len(stats) == 2
+        assert stats[0].sparse_infill_e == pytest.approx(4.0)
+        assert stats[1].solid_infill_e == pytest.approx(24.0)
+
+        rewritten = list(
+            rewrite_stream(
+                lines,
+                stats,
+                {1: 0.90},
+                cfg,
+                version="0.0.0-test",
+                line_ending="\n",
+            )
+        )
+        # Footer thumbnail content must remain untouched verbatim
+        assert "G1 X99 Y99 E100.0\n" in rewritten
+        # Real layer 1 solid infill move must be scaled (24.0 * 0.90 = 21.6)
+        assert "G1 X50 Y10 E21.60000\n" in rewritten
+
+        src_file = tmp_path / "indented_thumbs.gcode"
+        out_file = tmp_path / "indented_thumbs_out.gcode"
+        src_file.write_text("".join(lines), encoding="utf-8")
+
+        result = process_gcode_file(src_file, cfg, output_path=out_file)
+        assert result.status is PipelineStatus.APPLIED
+        assert result.layers_analyzed == 2
+        assert result.layers_flagged == (1,)
+        out_text = out_file.read_text(encoding="utf-8")
+        assert "G1 X99 Y99 E100.0\n" in out_text
+        assert "G1 X50 Y10 E21.60000\n" in out_text
