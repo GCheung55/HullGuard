@@ -377,3 +377,90 @@ class TestFlowAttenuationAndM82Sync:
         assert "G1 X50 Y20 E9.00000 F4200\n" in out
         assert "G1 X10 Y10 E1.0 F6000\n" in out
         assert "G1 X10 Y10 E1.0 F2400\n" in out
+
+
+class TestReplaceParamToken:
+    def test_lowercase_e_token_replaced_with_uppercase_letter(self) -> None:
+        from hullguard.rewriter import _replace_param_token
+
+        assert _replace_param_token("G1 X10 Y10 e12.5 F3000", "E", "11.25000") == (
+            "G1 X10 Y10 E11.25000 F3000"
+        )
+
+    def test_tab_and_multispace_separators_preserved(self) -> None:
+        from hullguard.rewriter import _replace_param_token
+
+        assert _replace_param_token("G1\tX10\t\te.5\tF3000", "E", "0.45000") == (
+            "G1\tX10\t\tE0.45000\tF3000"
+        )
+        assert _replace_param_token("G1  X10   E+1.25   F3000", "E", "1.12500") == (
+            "G1  X10   E1.12500   F3000"
+        )
+
+    def test_checksum_suffix_preserved(self) -> None:
+        from hullguard.rewriter import _replace_param_token
+
+        assert _replace_param_token("N12 G1 X10 Y10 E1.5*42", "E", "1.35000") == (
+            "N12 G1 X10 Y10 E1.35000*42"
+        )
+
+    def test_multiple_occurrences_replace_only_first(self) -> None:
+        from hullguard.rewriter import _replace_param_token
+
+        assert _replace_param_token("G1 X10 E1.0 E2.0", "E", "0.90000") == ("G1 X10 E0.90000 E2.0")
+
+    def test_inline_comment_preserved_during_rewrite_stream(self) -> None:
+        cfg = HullGuardConfig(solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 e10.0*42 ; keep E99.9 comment\n",
+        ]
+        out = list(rewrite_stream(lines, [], {0}, cfg, "1.0.0"))
+        assert "G1 X20 Y10 E9.00000*42 ; keep E99.9 comment\n" in out
+
+    def test_no_escape_or_compile_on_repeated_e_calls(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hullguard import rewriter
+
+        def _fail(*args: object, **kwargs: object) -> object:
+            raise AssertionError("Unexpected regex compilation or escaping for cached 'E' token")
+
+        monkeypatch.setattr(rewriter.re, "escape", _fail)
+        monkeypatch.setattr(rewriter.re, "compile", _fail)
+
+        for i in range(5):
+            result = rewriter._replace_param_token(f"G1 X10 Y10 E{i}.5 F3000", "E", f"{i}.45000")
+            assert result == f"G1 X10 Y10 E{i}.45000 F3000"
+
+    def test_non_e_letter_compiles_once_and_caches(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from hullguard import rewriter
+
+        # Use a letter unlikely to be pre-cached and clean up afterwards
+        monkeypatch.delitem(rewriter._PARAM_RE_CACHE, "Z", raising=False)
+        compile_calls = 0
+        real_compile = re.compile
+
+        def _counting_compile(pattern: str, flags: int = 0) -> re.Pattern[str]:
+            nonlocal compile_calls
+            compile_calls += 1
+            return real_compile(pattern, flags)
+
+        monkeypatch.setattr(rewriter.re, "compile", _counting_compile)
+        try:
+            assert rewriter._replace_param_token("G1 X10 Z0.2 F3000", "Z", "0.4") == (
+                "G1 X10 Z0.4 F3000"
+            )
+            assert rewriter._replace_param_token("G1 X20 z0.6 F3000", "Z", "0.8") == (
+                "G1 X20 Z0.8 F3000"
+            )
+            assert compile_calls == 1
+        finally:
+            rewriter._PARAM_RE_CACHE.pop("Z", None)
