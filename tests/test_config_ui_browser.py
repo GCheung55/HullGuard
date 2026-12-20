@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -39,6 +41,86 @@ def page(browser):  # type: ignore[no-untyped-def]
 
 def _disable_switch_transitions(page) -> None:  # type: ignore[no-untyped-def]
     page.add_style_tag(content=".hg-switch, .hg-switch-thumb { transition: none !important; }")
+
+
+_ORCA_BRIDGE_INIT_SCRIPT_TEMPLATE = """
+(function () {
+  var cfgCb = null;
+  var themeCb = null;
+  var ctx = __CONTEXT_JSON__;
+  var currentCfg = __CONFIG_JSON__;
+  var host = {
+    savedPayloads: [],
+    restoreCalls: 0,
+    setTheme: function (theme) {
+      if (themeCb) themeCb(theme);
+    },
+    setReadOnly: function (ro) {
+      ctx.readOnly = ro === undefined ? true : Boolean(ro);
+      if (cfgCb) cfgCb(Object.assign({}, currentCfg));
+    }
+  };
+  window.__orcaTestHost = host;
+  window.orca = {
+    getContext: function () {
+      return Object.assign({}, ctx);
+    },
+    getConfig: function () {
+      return Object.assign({}, currentCfg);
+    },
+    saveConfig: function (payload) {
+      host.savedPayloads.push(payload);
+      currentCfg = Object.assign({}, payload);
+      if (ctx.scope === "preset") {
+        ctx.hasPresetOverride = true;
+      }
+      if (cfgCb) cfgCb(Object.assign({}, currentCfg));
+    },
+    restoreDefaults: function () {
+      host.restoreCalls += 1;
+      ctx.hasPresetOverride = false;
+      currentCfg = {};
+      if (cfgCb) cfgCb({});
+    },
+    onConfig: function (cb) {
+      cfgCb = cb;
+      cb(Object.assign({}, currentCfg));
+    },
+    onTheme: function (cb) {
+      themeCb = cb;
+    }
+  };
+})();
+"""
+
+
+def _mount_config_ui_with_orca_bridge(
+    page: Any,
+    tmp_path: Path,
+    filename: str,
+    *,
+    initial_config: dict[str, Any] | None = None,
+    scope: str = "global",
+    read_only: bool = False,
+    has_preset_override: bool = False,
+) -> Path:
+    context_json = json.dumps(
+        {
+            "scope": scope,
+            "readOnly": read_only,
+            "hasPresetOverride": has_preset_override,
+        }
+    )
+    config_json = json.dumps({} if initial_config is None else initial_config)
+    page.add_init_script(
+        _ORCA_BRIDGE_INIT_SCRIPT_TEMPLATE.replace("__CONTEXT_JSON__", context_json).replace(
+            "__CONFIG_JSON__", config_json
+        )
+    )
+    ui_file = tmp_path / filename
+    ui_file.write_text(render_config_ui(), encoding="utf-8")
+    page.goto(ui_file.as_uri())
+    return ui_file
 
 
 def test_all_five_switches_toggle_aria_checked_and_computed_styles(page) -> None:  # type: ignore[no-untyped-def]
@@ -190,46 +272,20 @@ def test_cuj2_live_validation_int_nonempty_and_disjoint_overlap(page) -> None:  
 
 
 def test_cuj3_and_cuj5_legacy_migration_wrong_type_auto_expand_and_save(
-    page,
-    tmp_path: Path,  # type: ignore[no-untyped-def]
+    page: Any,
+    tmp_path: Path,
 ) -> None:
-    page.add_init_script(
-        """
-        window.__savedPayloads = [];
-        (function () {
-          var cfgCb = null;
-          var currentCfg = {
-            enable_speed_smoothing: false,
-            enable_flow_attenuation: false,
-            solid_flow_mult: 0.85,
-            target_solid_types: "Internal solid infill"
-          };
-          window.orca = {
-            getContext: function () {
-              return { scope: "global", readOnly: false, hasPresetOverride: false };
-            },
-            getConfig: function () { return Object.assign({}, currentCfg); },
-            saveConfig: function (payload) {
-              window.__savedPayloads.push(payload);
-              currentCfg = Object.assign({}, payload);
-              if (cfgCb) cfgCb(Object.assign({}, currentCfg));
-            },
-            restoreDefaults: function () {
-              currentCfg = {};
-              if (cfgCb) cfgCb({});
-            },
-            onConfig: function (cb) {
-              cfgCb = cb;
-              cb(Object.assign({}, currentCfg));
-            },
-            onTheme: function (_cb) {}
-          };
-        })();
-        """
+    _mount_config_ui_with_orca_bridge(
+        page,
+        tmp_path,
+        "ui_cuj3_5.html",
+        initial_config={
+            "enable_speed_smoothing": False,
+            "enable_flow_attenuation": False,
+            "solid_flow_mult": 0.85,
+            "target_solid_types": "Internal solid infill",
+        },
     )
-    ui_file = tmp_path / "ui_cuj3_5.html"
-    ui_file.write_text(render_config_ui(), encoding="utf-8")
-    page.goto(ui_file.as_uri())
 
     assert page.locator("#badge-scope").inner_text() == "Plugins Dialog"
     banners_text = page.locator("#banners-region").inner_text()
@@ -251,7 +307,7 @@ def test_cuj3_and_cuj5_legacy_migration_wrong_type_auto_expand_and_save(
     page.locator("#btn-save").click()
 
     assert page.locator("#status-caption").inner_text() == "Saved"
-    saved_list = page.evaluate("() => window.__savedPayloads")
+    saved_list = page.evaluate("() => window.__orcaTestHost.savedPayloads")
     assert len(saved_list) == 1
     saved = saved_list[0]
     assert set(saved) == set(HullGuardConfig().to_dict())
@@ -285,44 +341,14 @@ def test_cuj4_restore_undo_preset_override_readonly_and_live_theme(page, tmp_pat
     ctx2 = page.context.browser.new_context()
     try:
         p2 = ctx2.new_page()
-        p2.add_init_script(
-            """
-            window.__restoreCalls = 0;
-            (function () {
-              var cfgCb = null;
-              var themeCb = null;
-              var ctx = { scope: "preset", readOnly: false, hasPresetOverride: true };
-              var currentCfg = { solid_flow_mult: 0.85 };
-              window.orca = {
-                getContext: function () { return Object.assign({}, ctx); },
-                getConfig: function () { return Object.assign({}, currentCfg); },
-                saveConfig: function (obj) {
-                  currentCfg = Object.assign({}, obj);
-                  ctx.hasPresetOverride = true;
-                  if (cfgCb) cfgCb(Object.assign({}, currentCfg));
-                },
-                restoreDefaults: function () {
-                  window.__restoreCalls += 1;
-                  ctx.hasPresetOverride = false;
-                  currentCfg = {};
-                  if (cfgCb) cfgCb({});
-                },
-                onConfig: function (cb) {
-                  cfgCb = cb;
-                  cb(Object.assign({}, currentCfg));
-                },
-                onTheme: function (cb) { themeCb = cb; }
-              };
-              window.__hostTrigger = {
-                setTheme: function (t) { if (themeCb) themeCb(t); },
-                setReadOnly: function () { ctx.readOnly = true; cfgCb(currentCfg); }
-              };
-            })();
-            """
+        _mount_config_ui_with_orca_bridge(
+            p2,
+            tmp_path,
+            "ui_preset.html",
+            initial_config={"solid_flow_mult": 0.85},
+            scope="preset",
+            has_preset_override=True,
         )
-        preset_file = tmp_path / "ui_preset.html"
-        preset_file.write_text(render_config_ui(), encoding="utf-8")
-        p2.goto(preset_file.as_uri())
 
         assert p2.locator("#badge-scope").inner_text() == "Preset Override"
         restore_btn = p2.locator("#btn-restore")
@@ -330,18 +356,18 @@ def test_cuj4_restore_undo_preset_override_readonly_and_live_theme(page, tmp_pat
         assert restore_btn.is_enabled()
 
         restore_btn.click()
-        assert p2.evaluate("() => window.__restoreCalls") == 1
+        assert p2.evaluate("() => window.__orcaTestHost.restoreCalls") == 1
         assert p2.locator("#field-solid_flow_mult").input_value() == "0.90"
         assert restore_btn.is_disabled()
 
         # Live theme toggling
-        p2.evaluate('() => window.__hostTrigger.setTheme("dark")')
+        p2.evaluate('() => window.__orcaTestHost.setTheme("dark")')
         assert p2.locator("html").get_attribute("data-orca-theme") == "dark"
-        p2.evaluate('() => window.__hostTrigger.setTheme("light")')
+        p2.evaluate('() => window.__orcaTestHost.setTheme("light")')
         assert p2.locator("html").get_attribute("data-orca-theme") == "light"
 
         # Read-only system preset disables all controls
-        p2.evaluate("() => window.__hostTrigger.setReadOnly()")
+        p2.evaluate("() => window.__orcaTestHost.setReadOnly()")
         assert p2.locator("#badge-scope").inner_text() == "Read-Only Preset"
         assert p2.locator("#btn-save").is_disabled()
         assert p2.locator("#btn-restore").is_disabled()
@@ -388,45 +414,7 @@ def test_preview_config_ui_script_output_in_chromium(page, tmp_path: Path) -> No
 
 
 def test_m82_resync_select_custom_styling_and_interaction(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
-    page.add_init_script(
-        """
-        window.__savedSelectPayloads = [];
-        (function () {
-          var cfgCb = null;
-          var themeCb = null;
-          var ctx = { scope: "global", readOnly: false, hasPresetOverride: false };
-          var currentCfg = {};
-          window.orca = {
-            getContext: function () { return Object.assign({}, ctx); },
-            getConfig: function () { return Object.assign({}, currentCfg); },
-            saveConfig: function (payload) {
-              window.__savedSelectPayloads.push(payload);
-              currentCfg = Object.assign({}, payload);
-              if (cfgCb) cfgCb(Object.assign({}, currentCfg));
-            },
-            restoreDefaults: function () {
-              currentCfg = {};
-              if (cfgCb) cfgCb({});
-            },
-            onConfig: function (cb) {
-              cfgCb = cb;
-              cb(Object.assign({}, currentCfg));
-            },
-            onTheme: function (cb) { themeCb = cb; }
-          };
-          window.__selectTestHost = {
-            setTheme: function (t) { if (themeCb) themeCb(t); },
-            setReadOnly: function (ro) {
-              ctx.readOnly = ro;
-              if (cfgCb) cfgCb(Object.assign({}, currentCfg));
-            }
-          };
-        })();
-        """
-    )
-    ui_file = tmp_path / "ui_select.html"
-    ui_file.write_text(render_config_ui(), encoding="utf-8")
-    page.goto(ui_file.as_uri())
+    _mount_config_ui_with_orca_bridge(page, tmp_path, "ui_select.html")
     page.add_style_tag(content=".hg-select, .hg-select-chevron { transition: none !important; }")
 
     page.locator("#advanced-details > summary").click()
@@ -442,7 +430,7 @@ def test_m82_resync_select_custom_styling_and_interaction(page, tmp_path: Path) 
     assert chevron.evaluate("el => getComputedStyle(el).pointerEvents") == "none"
 
     # Light theme flat shadcn styling (never native auto/menulist)
-    page.evaluate('() => window.__selectTestHost.setTheme("light")')
+    page.evaluate('() => window.__orcaTestHost.setTheme("light")')
     light_styles = sel.evaluate(
         """el => {
           const cs = getComputedStyle(el);
@@ -468,7 +456,7 @@ def test_m82_resync_select_custom_styling_and_interaction(page, tmp_path: Path) 
     assert float(light_styles["borderRadius"].removesuffix("px")) > 0
 
     # Dark theme flat shadcn styling
-    page.evaluate('() => window.__selectTestHost.setTheme("dark")')
+    page.evaluate('() => window.__orcaTestHost.setTheme("dark")')
     dark_styles = sel.evaluate(
         """el => {
           const cs = getComputedStyle(el);
@@ -488,40 +476,18 @@ def test_m82_resync_select_custom_styling_and_interaction(page, tmp_path: Path) 
     assert badge.inner_text() == "1 customized"
 
     page.locator("#btn-save").click()
-    saved_list = page.evaluate("() => window.__savedSelectPayloads")
+    saved_list = page.evaluate("() => window.__orcaTestHost.savedPayloads")
     assert len(saved_list) == 1
     assert saved_list[0]["m82_resync_mode"] == "offset_propagate"
 
     # Read-only disabling syncs select disabled state and dims custom chevron
-    page.evaluate("() => window.__selectTestHost.setReadOnly(true)")
+    page.evaluate("() => window.__orcaTestHost.setReadOnly(true)")
     assert sel.is_disabled()
     assert chevron.evaluate("el => getComputedStyle(el).opacity") == "0.45"
 
 
 def test_header_brand_icon_renders_in_light_and_dark_themes(page, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
-    page.add_init_script(
-        """
-        (function () {
-          var themeCb = null;
-          window.orca = {
-            getContext: function () {
-              return { scope: "global", readOnly: false, hasPresetOverride: false };
-            },
-            getConfig: function () { return {}; },
-            saveConfig: function () {},
-            restoreDefaults: function () {},
-            onConfig: function (cb) { cb({}); },
-            onTheme: function (cb) { themeCb = cb; }
-          };
-          window.__iconTestHost = {
-            setTheme: function (t) { if (themeCb) themeCb(t); }
-          };
-        })();
-        """
-    )
-    ui_file = tmp_path / "ui_icon.html"
-    ui_file.write_text(render_config_ui(), encoding="utf-8")
-    page.goto(ui_file.as_uri())
+    _mount_config_ui_with_orca_bridge(page, tmp_path, "ui_icon.html")
 
     icon = page.locator(".hg-header-brand .hg-brand-icon")
     assert icon.is_visible()
@@ -533,12 +499,12 @@ def test_header_brand_icon_renders_in_light_and_dark_themes(page, tmp_path: Path
     assert paths.count() == 6
 
     # Verify Light theme fills
-    page.evaluate('() => window.__iconTestHost.setTheme("light")')
+    page.evaluate('() => window.__orcaTestHost.setTheme("light")')
     assert paths.nth(0).evaluate("el => getComputedStyle(el).fill") == "rgb(0, 136, 122)"
     assert paths.nth(2).evaluate("el => getComputedStyle(el).fill") == "rgb(17, 90, 86)"
 
     # Verify Dark theme fills
-    page.evaluate('() => window.__iconTestHost.setTheme("dark")')
+    page.evaluate('() => window.__orcaTestHost.setTheme("dark")')
     assert paths.nth(0).evaluate("el => getComputedStyle(el).fill") == "rgb(0, 187, 167)"
     assert paths.nth(2).evaluate("el => getComputedStyle(el).fill") == "rgb(13, 122, 114)"
 
@@ -558,34 +524,11 @@ def _format_expected_default(key: str, value: object) -> str:
 
 
 def test_default_value_badges_render_uniformly_in_light_and_dark_themes(
-    page,
-    browser,
-    tmp_path: Path,  # type: ignore[no-untyped-def]
+    page: Any,
+    browser: Any,
+    tmp_path: Path,
 ) -> None:
-    page.add_init_script(
-        """
-        (function () {
-          var themeCb = null;
-          window.orca = {
-            getContext: function () {
-              return { scope: "global", readOnly: false, hasPresetOverride: false };
-            },
-            getConfig: function () { return {}; },
-            saveConfig: function () {},
-            restoreDefaults: function () {},
-            onConfig: function (cb) { cb({}); },
-            onTheme: function (cb) { themeCb = cb; }
-          };
-          window.__badgeTestHost = {
-            setTheme: function (t) { if (themeCb) themeCb(t); }
-          };
-        })();
-        """
-    )
-    ui_file = tmp_path / "ui_default_badges.html"
-    ui_html = render_config_ui()
-    ui_file.write_text(ui_html, encoding="utf-8")
-    page.goto(ui_file.as_uri())
+    ui_file = _mount_config_ui_with_orca_bridge(page, tmp_path, "ui_default_badges.html")
 
     page.locator("#advanced-details > summary").click()
     page.locator('.hg-default-badge[data-default-for="min_solid_e_mm"]').wait_for(state="visible")
@@ -621,11 +564,11 @@ def test_default_value_badges_render_uniformly_in_light_and_dark_themes(
         "return [s.backgroundColor, s.borderTopColor, s.color]; })"
     )
 
-    page.evaluate('() => window.__badgeTestHost.setTheme("light")')
+    page.evaluate('() => window.__orcaTestHost.setTheme("light")')
     light_styles = [tuple(item) for item in badges.evaluate_all(style_script)]
     assert set(light_styles) == {("rgb(240, 253, 244)", "rgb(187, 247, 208)", "rgb(22, 101, 52)")}
 
-    page.evaluate('() => window.__badgeTestHost.setTheme("dark")')
+    page.evaluate('() => window.__orcaTestHost.setTheme("dark")')
     dark_styles = [tuple(item) for item in badges.evaluate_all(style_script)]
     assert set(dark_styles) == {("rgb(22, 101, 52)", "rgb(21, 128, 61)", "rgb(240, 253, 244)")}
 
