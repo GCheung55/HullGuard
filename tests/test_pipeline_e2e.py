@@ -130,7 +130,7 @@ class TestProcessGcodeFileE2E:
         assert process_gcode_file(bom_sent, HullGuardConfig()).status is PipelineStatus.SKIPPED
 
     def test_error_handling_leaves_original_intact_and_cleans_temp_files(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         bad_num = tmp_path / "bad_num.gcode"
         bad_bytes = b"M83\n;LAYER_CHANGE\n;TYPE:Internal solid infill\nG1 X10 Y10 Eabc\n"
@@ -146,6 +146,21 @@ class TestProcessGcodeFileE2E:
         with pytest.raises(UnicodeDecodeError):
             process_gcode_file(bad_utf8, HullGuardConfig())
         assert bad_utf8.read_bytes() == bad_utf8_bytes
+
+        # Verbatim atomic copy failure cleans up temp file and leaves no partial output
+        src = tmp_path / "verbatim_src.gcode"
+        src.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+        out_dir = tmp_path / "verbatim_out_dir"
+        dst = out_dir / "out.gcode"
+
+        def _fail_copy(*args: object, **kwargs: object) -> None:
+            raise OSError("simulated disk full during verbatim copy")
+
+        monkeypatch.setattr(shutil, "copyfileobj", _fail_copy)
+        with pytest.raises(OSError, match="simulated disk full"):
+            process_gcode_file(src, HullGuardConfig(enabled=False), output_path=dst)
+        assert not dst.exists()
+        assert [p for p in out_dir.iterdir() if p.name.startswith(".hullguard_")] == []
 
     def test_crlf_line_endings_preserved_end_to_end(self, tmp_path: Path) -> None:
         crlf_file = tmp_path / "crlf.gcode"

@@ -156,6 +156,12 @@ class TestInspectGcodeFile:
         bgcode.write_bytes(b"GCDE\x01\x00\x00\x00")
         assert inspect_gcode_file(bgcode, HullGuardConfig()).status == "skipped"
 
+        nul_file = tmp_path / "nul.gcode"
+        nul_file.write_bytes(b"G1\x00X10")
+        r_nul = inspect_gcode_file(nul_file, HullGuardConfig())
+        assert r_nul.status == "skipped"
+        assert "Binary G-code" in r_nul.reason
+
         m200 = tmp_path / "m200.gcode"
         m200.write_text("M200 D1.75\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n", encoding="utf-8")
         r_m200 = inspect_gcode_file(m200, HullGuardConfig())
