@@ -8,10 +8,9 @@ import tempfile
 from pathlib import Path
 
 from hullguard._version import __version__
-from hullguard.analyzer import analyze_stream
+from hullguard.analyzer import analyze_file_pass1
 from hullguard.config import HullGuardConfig
 from hullguard.models import PipelineResult, PipelineStatus, RewriteCounters
-from hullguard.parser import is_thumbnail_end_line, is_thumbnail_start_line, parse_line
 from hullguard.rewriter import rewrite_stream
 from hullguard.solver import compute_layer_flow_multipliers
 
@@ -39,35 +38,6 @@ def _copy_verbatim_atomic(src: Path, dst: Path) -> None:
             tmp_path.unlink(missing_ok=True)
 
 
-def _preflight_header(path: Path) -> tuple[bool, str]:
-    line_ending: str | None = None
-    in_thumbnail = False
-
-    with path.open("r", encoding="utf-8-sig", newline="") as fh:
-        for raw_line in fh:
-            if line_ending is None:
-                if raw_line.endswith("\r\n"):
-                    line_ending = "\r\n"
-                elif raw_line.endswith("\n"):
-                    line_ending = "\n"
-
-            if in_thumbnail:
-                if is_thumbnail_end_line(raw_line):
-                    in_thumbnail = False
-                continue
-            if is_thumbnail_start_line(raw_line):
-                in_thumbnail = True
-                continue
-
-            parsed = parse_line(raw_line)
-            if parsed.is_sentinel:
-                return (True, line_ending or "\n")
-            if parsed.is_layer_change:
-                break
-
-    return (False, line_ending or "\n")
-
-
 def process_gcode_file(
     path: Path | str,
     cfg: HullGuardConfig,
@@ -90,22 +60,13 @@ def process_gcode_file(
     if not cfg.enabled:
         return _finish_skip("HullGuard disabled in configuration")
 
-    with src_path.open("rb") as bin_fh:
-        header_bytes = bin_fh.read(4)
-    if header_bytes.startswith(b"GCDE") or b"\x00" in header_bytes:
-        return _finish_skip("Binary G-code (.bgcode) is unsupported")
-
-    has_sentinel, line_ending = _preflight_header(src_path)
-    if has_sentinel:
-        return _finish_skip("Already processed by HullGuard")
-
-    with src_path.open("r", encoding="utf-8-sig", newline="") as src_fh:
-        stats, skip_reason = analyze_stream(src_fh, cfg)
-
-    if skip_reason is not None:
-        return _finish_skip(skip_reason)
+    analysis = analyze_file_pass1(src_path, cfg, stop_on_sentinel=True)
+    if analysis.skip_reason is not None:
+        return _finish_skip(analysis.skip_reason)
+    stats = analysis.stats
     if len(stats) == 0:
         return _finish_skip("No layer markers found")
+    line_ending = analysis.line_ending
 
     layer_flow_mults = compute_layer_flow_multipliers(stats, cfg)
 

@@ -11,6 +11,7 @@ from hullguard import (
     analyze_stream,
     parse_line,
 )
+from hullguard.analyzer import analyze_stream_with_header
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -295,3 +296,96 @@ class TestAnalyzeStreamEdgeCases:
         ]
         stats, _ = analyze_stream(lines, HullGuardConfig())
         assert stats[0].solid_infill_e == pytest.approx(16.0)
+
+
+class TestAnalyzeStreamWithHeader:
+    def test_sentinel_precedence_over_m200_and_early_abort(self) -> None:
+        consumed = 0
+
+        def _gen() -> object:
+            nonlocal consumed
+            for line in [
+                "M200 D1.75\n",
+                "; HULLGUARD_APPLIED v1.0.0 cfg=00000000\n",
+                ";LAYER_CHANGE\n",
+                "G1 X10 Y10 Eabc\n",  # must not be read when stop_on_sentinel=True
+            ]:
+                consumed += 1
+                yield line
+
+        result = analyze_stream_with_header(
+            _gen(),  # type: ignore[arg-type]
+            HullGuardConfig(),
+            stop_on_sentinel=True,
+        )
+        assert result.has_sentinel is True
+        assert result.skip_reason == "Already processed by HullGuard"
+        assert result.stats == []
+        assert consumed == 2
+
+    def test_m200_without_sentinel_aborts_at_first_layer_change_or_eof(self) -> None:
+        # With layer change
+        res_layer = analyze_stream_with_header(
+            [
+                "M200 D1.75\n",
+                ";LAYER_CHANGE\n",
+                "G1 X10 Y10 Eabc\n",  # not reached because deferred M200 aborts at layer 0
+            ],
+            HullGuardConfig(),
+            stop_on_sentinel=True,
+        )
+        assert res_layer.has_sentinel is False
+        assert res_layer.skip_reason == "Volumetric extrusion (M200) is unsupported"
+        assert res_layer.stats == []
+
+        # Layerless M200
+        res_eof = analyze_stream_with_header(
+            ["M200 D1.75\n", "G1 X10 Y10 E1.0\n"],
+            HullGuardConfig(),
+            stop_on_sentinel=True,
+        )
+        assert res_eof.has_sentinel is False
+        assert res_eof.skip_reason == "Volumetric extrusion (M200) is unsupported"
+
+        # M200 after layer 0
+        res_post = analyze_stream_with_header(
+            [";LAYER_CHANGE\n", "M200 D1.75\n", "G1 X10 Y10 E1.0\n"],
+            HullGuardConfig(),
+            stop_on_sentinel=True,
+        )
+        assert res_post.skip_reason == "Volumetric extrusion (M200) is unsupported"
+
+    def test_utf8_bom_sentinel_and_crlf_line_ending_detection(self) -> None:
+        lines = [
+            "\ufeff; HULLGUARD_APPLIED v1.0.0 cfg=deadbeef\r\n",
+            "M83\r\n",
+            ";LAYER_CHANGE\r\n",
+            ";TYPE:Internal solid infill\r\n",
+            "G1 X10 Y10 E4.0\r\n",
+        ]
+        res_full = analyze_stream_with_header(lines, HullGuardConfig(), stop_on_sentinel=False)
+        assert res_full.has_sentinel is True
+        assert res_full.skip_reason is None
+        assert res_full.line_ending == "\r\n"
+        assert len(res_full.stats) == 1
+        assert res_full.stats[0].solid_infill_e == pytest.approx(4.0)
+
+        res_default_nl = analyze_stream_with_header(["M83"], HullGuardConfig())
+        assert res_default_nl.line_ending == "\n"
+
+    def test_sentinel_inside_thumbnail_or_after_layer_change_is_ignored(self) -> None:
+        lines = [
+            "; THUMBNAIL_BLOCK_START\n",
+            "; HULLGUARD_APPLIED v1.0.0 cfg=deadbeef\n",
+            "; THUMBNAIL_BLOCK_END\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            "; HULLGUARD_APPLIED v1.0.0 cfg=deadbeef\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E5.0\n",
+        ]
+        res = analyze_stream_with_header(lines, HullGuardConfig(), stop_on_sentinel=True)
+        assert res.has_sentinel is False
+        assert res.skip_reason is None
+        assert len(res.stats) == 1
+        assert res.stats[0].solid_infill_e == pytest.approx(5.0)
