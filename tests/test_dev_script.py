@@ -90,11 +90,40 @@ def test_run_tests_prepends_worktree_src_to_pythonpath_for_pytest_and_smoke(
 
     assert len(calls) == 2
     expected_prefix = f"{tmp_path / 'src'}{os.pathsep}/some/other/path"
-    assert calls[0][0][:4] == [str(local_py), "-m", "pytest", "-q"]
+    assert calls[0][0] == [str(local_py), "-m", "pytest", "-q", "tests/"]
     assert calls[0][1]["PYTHONPATH"] == expected_prefix
     assert calls[1][0][:3] == [str(local_py), "-m", "hullguard.cli"]
     assert "--verify-idempotent" in calls[1][0]
     assert calls[1][1]["PYTHONPATH"] == expected_prefix
+
+    calls.clear()
+    dev.run_tests(repo_root=tmp_path, coverage=True)
+    assert len(calls) == 2
+    assert calls[0][0] == [
+        str(local_py),
+        "-m",
+        "pytest",
+        "--cov=hullguard",
+        "--cov-report=term-missing",
+        "--cov-report=xml",
+        "-q",
+        "tests/",
+    ]
+    assert calls[0][1]["PYTHONPATH"] == expected_prefix
+    assert calls[1][0][:3] == [str(local_py), "-m", "hullguard.cli"]
+    assert "--verify-idempotent" in calls[1][0]
+    assert calls[1][1]["PYTHONPATH"] == expected_prefix
+
+    forwarded: list[tuple[Path, bool]] = []
+
+    def fake_run_tests(*, repo_root: Path = dev.REPO_ROOT, coverage: bool = False) -> None:
+        forwarded.append((repo_root, coverage))
+
+    monkeypatch.setattr(dev, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(dev, "run_tests", fake_run_tests)
+    assert dev.main(["test"]) == 0
+    assert dev.main(["test", "--coverage"]) == 0
+    assert forwarded == [(tmp_path, False), (tmp_path, True)]
 
 
 def test_bump_version_updates_version_file_and_rejects_invalid_semver(tmp_path: Path) -> None:
@@ -301,7 +330,13 @@ def test_dev_parser_subcommands_and_flags() -> None:
     dev = _load_dev_module()
     parser = dev.build_parser()
 
-    assert parser.parse_args(["test"]).command == "test"
+    test_args = parser.parse_args(["test"])
+    assert test_args.command == "test"
+    assert test_args.coverage is False
+
+    test_cov_args = parser.parse_args(["test", "--coverage"])
+    assert test_cov_args.command == "test"
+    assert test_cov_args.coverage is True
 
     build_args = parser.parse_args(["build", "--online", "--verify"])
     assert build_args.command == "build"
