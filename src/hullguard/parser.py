@@ -59,12 +59,26 @@ class ParsedLine:
 
 def is_thumbnail_start_line(line: str) -> bool:
     """Fast check for thumbnail block start without full tokenization."""
+    if not line:
+        return False
+    first = line[0]
+    if first == ";":
+        return bool(_THUMBNAIL_START_RE.match(line))
+    if not first.isspace():
+        return False
     stripped = line.lstrip()
     return stripped.startswith(";") and bool(_THUMBNAIL_START_RE.match(stripped))
 
 
 def is_thumbnail_end_line(line: str) -> bool:
     """Fast check for thumbnail block end without full tokenization."""
+    if not line:
+        return False
+    first = line[0]
+    if first == ";":
+        return bool(_THUMBNAIL_END_RE.match(line))
+    if not first.isspace():
+        return False
     stripped = line.lstrip()
     return stripped.startswith(";") and bool(_THUMBNAIL_END_RE.match(stripped))
 
