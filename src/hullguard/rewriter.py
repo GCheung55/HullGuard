@@ -253,15 +253,6 @@ def rewrite_stream(
                             f"; HULLGUARD_DEBUG layer={layer_idx} flagged={flagged_bit} "
                             f"solid_e={solid_e:.3f} mult={mult:.3f}{line_ending}"
                         )
-                    if (
-                        layer_idx > max_flagged_layer
-                        and not state.needs_m82_resync
-                        and abs(state.out_e - state.in_e) <= 1e-6
-                    ):
-                        yield from _emit_tail_passthrough(
-                            line_iter, layer_idx, in_thumbnail, layer_stats, cfg, line_ending
-                        )
-                        return
                     continue
                 yield raw_line
                 continue

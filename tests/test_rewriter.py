@@ -701,3 +701,103 @@ class TestUnflaggedFastPath:
         # None of the tail unflagged motion moves in layer 2 were parsed
         for move in l2_moves:
             assert move not in parsed_lines
+
+    def test_emit_debug_comments_unflagged_before_flagged_and_thumbnails_and_blanks(self) -> None:
+        cfg = HullGuardConfig(
+            m82_resync_mode="local_g92",
+            emit_debug_comments=True,
+            solid_flow_mult=0.90,
+        )
+        lines = [
+            "\ufeffM82\n",  # UTF-8 BOM on first line
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (unflagged)
+            "",  # empty line in unflagged fast path
+            "   \n",  # whitespace-only line in unflagged fast path
+            ";LAYER_CHANGE_EXTRA\n",  # starts with LAYER_CHANGE but fails word boundary
+            "; THUMBNAIL_BLOCK_START\n",
+            ";LAYER_CHANGE\n",  # fake layer change inside thumbnail in unflagged layer
+            "; THUMBNAIL_BLOCK_END\n",
+            ";TYPE:Outer wall\n",
+            "G1 X10.0 Y10.0 E2.0\n",
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged -> fast path debug comment, flagged=0)
+            "  ;TYPE:Sparse infill\n",
+            "G1 X20.0 Y10.0 E4.0\n",
+            ";LAYER_CHANGE\n",  # layer 2 (flagged -> fast path debug comment, flagged=1)
+            ";TYPE:Internal solid infill\n",
+            "G1 X30.0 Y10.0 E14.0\n",  # delta=10 -> scaled to 9 -> out_e=13.0
+            ";LAYER_CHANGE\n",  # layer 3 (> max_flagged_layer, G92 resyncs -> tail passthrough)
+            "",  # empty line in _emit_tail_passthrough
+            "   \n",  # whitespace-only line in _emit_tail_passthrough
+            "  G1 X35.0 Y10.0 E15.0\n",  # leading whitespace before G-code in tail
+            ";TYPE:Outer wall\n",  # regular comment in tail
+            "; THUMBNAIL_BLOCK_START\n",
+            ";LAYER_CHANGE\n",  # fake layer change inside thumbnail in tail
+            "; THUMBNAIL_BLOCK_END\n",
+            "  ;LAYER_CHANGE\n",  # indented layer change in tail
+            "G1 X40.0 Y10.0 E16.0\n",
+        ]
+        stats, _ = analyze_stream(lines, cfg)
+        out = list(rewrite_stream(lines, stats, {2: 0.90}, cfg, "1.0.0"))
+
+        debug_lines = [ln for ln in out if ln.startswith("; HULLGUARD_DEBUG ")]
+        assert debug_lines == [
+            "; HULLGUARD_DEBUG layer=0 flagged=0 solid_e=0.000 mult=1.000\n",
+            "; HULLGUARD_DEBUG layer=1 flagged=0 solid_e=0.000 mult=1.000\n",
+            "; HULLGUARD_DEBUG layer=2 flagged=1 solid_e=10.000 mult=0.900\n",
+            "; HULLGUARD_DEBUG layer=3 flagged=0 solid_e=0.000 mult=1.000\n",
+            "; HULLGUARD_DEBUG layer=4 flagged=0 solid_e=0.000 mult=1.000\n",
+        ]
+        assert out[0] == "M82\n"
+        assert "" in out
+        assert "   \n" in out
+        assert "G1 X30.0 Y10.0 E13.00000\n" in out
+        assert "G92 E14.00000\n" in out
+        assert "  G1 X35.0 Y10.0 E15.0\n" in out
+
+    def test_flush_lazy_motion_state_partial_axes_and_malformed_tokens(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+
+        # Unflagged layer 0 has only X (no Y, no E) before flagged layer 1
+        lines_x_only = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            "G1 X12.0 F3000\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X22.0 Y0.0 E10.0\n",
+        ]
+        out_x = list(rewrite_stream(lines_x_only, [], {1: 0.90}, cfg, "1.0.0"))
+        assert "G1 X22.0 Y0.0 E9.00000\n" in out_x
+
+        # Unflagged layer 0 has only Y (no X, no E) before flagged layer 1
+        lines_y_only = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            "G1 Y15.0 F3000\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X0.0 Y25.0 E10.0\n",
+        ]
+        out_y = list(rewrite_stream(lines_y_only, [], {1: 0.90}, cfg, "1.0.0"))
+        assert "G1 X0.0 Y25.0 E9.00000\n" in out_y
+
+        # Defensive guard: _flush_lazy_motion_state leaves state unchanged when
+        # tracked lines do not yield numeric X/Y/E parameters.
+        from hullguard.models import ExtrusionMode, RewriteState
+        from hullguard.rewriter import _flush_lazy_motion_state
+
+        state = RewriteState(
+            extrusion_mode=ExtrusionMode.ABSOLUTE,
+            cur_x=5.0,
+            cur_y=6.0,
+            in_e=7.0,
+            out_e=7.0,
+        )
+        _flush_lazy_motion_state(state, "G1 F3000\n", "G1 F3000\n", "G1 F3000\n")
+        assert state.cur_x == 5.0
+        assert state.cur_y == 6.0
+        assert state.in_e == 7.0
+        assert state.out_e == 7.0
