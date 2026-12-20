@@ -395,3 +395,74 @@ class TestCliInspect:
             "klipper\x1b[31mINJECTED_MARKER\x1b[0m"
         )
         assert payload["project_settings"]["sparse_infill_pattern"] == "gyroid\rSPOOFED_LINE"
+
+
+class TestInspectSinglePassPreflight:
+    def test_utf8_bom_sentinel_and_crlf_detection_with_full_layers_analyzed(
+        self, tmp_path: Path
+    ) -> None:
+        crlf_bom = tmp_path / "bom_crlf_processed.gcode"
+        text = (
+            "\ufeff; HULLGUARD_APPLIED v1.0.0 cfg=deadbeef\r\n"
+            "M83\r\n"
+            ";LAYER_CHANGE\r\n"
+            ";Z:0.2\r\n"
+            ";TYPE:Sparse infill\r\n"
+            "G1 X10 Y10 E2.0 F3000\r\n"
+            ";LAYER_CHANGE\r\n"
+            ";Z:0.4\r\n"
+            ";TYPE:Internal solid infill\r\n"
+            "G1 X20 Y10 E20.0 F3000\r\n"
+        )
+        crlf_bom.write_bytes(text.encode("utf-8"))
+
+        report = inspect_gcode_file(crlf_bom, HullGuardConfig())
+        assert report.status == "already_processed"
+        assert report.reason == "Already processed by HullGuard"
+        assert report.has_sentinel is True
+        assert report.line_ending == "CRLF"
+        assert report.layers_analyzed == 2
+        assert len(report.layers) == 2
+
+    def test_inspect_gcode_file_opens_input_once_across_file_types(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        layerless = tmp_path / "layerless.gcode"
+        layerless.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+
+        processed = tmp_path / "processed.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_bambu.gcode", processed)
+        assert process_gcode_file(processed, HullGuardConfig()).status is PipelineStatus.APPLIED
+
+        m200 = tmp_path / "m200.gcode"
+        m200.write_text("M200 D1.75\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+
+        bgcode = tmp_path / "binary.bgcode"
+        bgcode.write_bytes(b"GCDE\x01\x00\x00\x00payload")
+
+        ready = FIXTURES_DIR / "benchy_bambu.gcode"
+        orig_open = Path.open
+
+        for target, expected_status in [
+            (layerless, "skipped"),
+            (processed, "already_processed"),
+            (m200, "skipped"),
+            (bgcode, "skipped"),
+            (ready, "ready"),
+        ]:
+            open_count = 0
+
+            def counting_open(
+                self: Path, *args: object, _target: Path = target, **kwargs: object
+            ) -> object:
+                nonlocal open_count
+                if self == _target:
+                    open_count += 1
+                return orig_open(self, *args, **kwargs)  # type: ignore[arg-type]
+
+            monkeypatch.setattr(Path, "open", counting_open)
+            report = inspect_gcode_file(target, HullGuardConfig())
+            monkeypatch.setattr(Path, "open", orig_open)
+
+            assert report.status == expected_status
+            assert open_count == 1, f"Expected 1 open for {target.name}, got {open_count}"

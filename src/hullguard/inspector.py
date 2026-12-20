@@ -9,9 +9,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from hullguard.analyzer import analyze_stream
+from hullguard.analyzer import analyze_file_pass1
 from hullguard.config import HullGuardConfig
-from hullguard.pipeline import _preflight_header
 from hullguard.solver import diagnose_layer_flow_multipliers
 
 _RELEVANT_3MF_KEYS: tuple[str, ...] = (
@@ -120,35 +119,15 @@ def inspect_gcode_file(
     if threemf_path is not None:
         project_settings, project_settings_warning = read_3mf_settings(threemf_path)
 
-    with src_path.open("rb") as bin_fh:
-        header_bytes = bin_fh.read(4)
-    if header_bytes.startswith(b"GCDE") or b"\x00" in header_bytes:
+    analysis = analyze_file_pass1(src_path, cfg, stop_on_sentinel=False)
+    has_sentinel = analysis.has_sentinel
+    line_ending_label = "CRLF" if analysis.line_ending == "\r\n" else "LF"
+
+    if analysis.skip_reason is not None:
         return InspectionReport(
             gcode_path=str(src_path),
             status="skipped",
-            reason="Binary G-code (.bgcode) is unsupported",
-            has_sentinel=False,
-            line_ending="LF",
-            layers_analyzed=0,
-            layers_flagged=(),
-            layers_protected=(),
-            estimated_total_e_delta=0.0,
-            layers=(),
-            project_settings=project_settings,
-            project_settings_warning=project_settings_warning,
-        )
-
-    has_sentinel, raw_line_ending = _preflight_header(src_path)
-    line_ending_label = "CRLF" if raw_line_ending == "\r\n" else "LF"
-
-    with src_path.open("r", encoding="utf-8-sig", newline="") as src_fh:
-        stats, skip_reason = analyze_stream(src_fh, cfg)
-
-    if skip_reason is not None:
-        return InspectionReport(
-            gcode_path=str(src_path),
-            status="skipped",
-            reason=skip_reason,
+            reason=analysis.skip_reason,
             has_sentinel=has_sentinel,
             line_ending=line_ending_label,
             layers_analyzed=0,
@@ -159,6 +138,8 @@ def inspect_gcode_file(
             project_settings=project_settings,
             project_settings_warning=project_settings_warning,
         )
+
+    stats = analysis.stats
 
     if len(stats) == 0:
         return InspectionReport(

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 from hullguard.config import HullGuardConfig
 from hullguard.models import ExtrusionMode, LayerStats, RewriteState
@@ -21,6 +23,20 @@ _TOP_SURFACE_TYPE: str = "top surface"
 _MOTION_COMMANDS: frozenset[str] = frozenset({"G0", "G1", "G2", "G3"})
 _EXTRUDING_COMMANDS: frozenset[str] = frozenset({"G1", "G2", "G3"})
 _ARC_COMMANDS: frozenset[str] = frozenset({"G2", "G3"})
+
+_BINARY_SKIP_REASON = "Binary G-code (.bgcode) is unsupported"
+_SENTINEL_SKIP_REASON = "Already processed by HullGuard"
+_M200_SKIP_REASON = "Volumetric extrusion (M200) is unsupported"
+
+
+@dataclass(frozen=True)
+class StreamAnalysis:
+    """Result of single-pass Pass-1 stream analysis including preflight header metadata."""
+
+    stats: list[LayerStats]
+    skip_reason: str | None
+    has_sentinel: bool
+    line_ending: str
 
 
 @dataclass
@@ -49,19 +65,29 @@ class _LayerAccumulator:
         )
 
 
-def analyze_stream(
-    lines: Iterable[str], cfg: HullGuardConfig
-) -> tuple[list[LayerStats], str | None]:
-    """Stream G-code lines in Pass 1 to collect per-layer extrusion statistics.
+def analyze_stream_with_header(
+    lines: Iterable[str],
+    cfg: HullGuardConfig,
+    *,
+    stop_on_sentinel: bool = False,
+) -> StreamAnalysis:
+    """Stream G-code lines in Pass 1, collecting header metadata and per-layer stats.
 
-    Returns `(layer_stats, skip_reason)`. If `M200` volumetric extrusion (`D > 0`)
-    is detected, aborts early and returns `([], "Volumetric extrusion (M200) is unsupported")`.
+    Detects line endings from the first line ending in the stream and detects the
+    `; HULLGUARD_APPLIED` sentinel only before the first layer change marker and
+    outside thumbnail blocks. When `stop_on_sentinel=True`, aborts immediately on a
+    header sentinel; an `M200` volumetric extrusion (`D > 0`) encountered before
+    layer 0 is deferred until the first layer change or EOF so a header sentinel
+    appearing later still takes precedence.
     """
     state = RewriteState()
     stats: list[LayerStats] = []
     current_layer: _LayerAccumulator | None = None
     layer_idx = -1
     in_thumbnail = False
+    has_sentinel = False
+    line_ending: str | None = None
+    deferred_m200_reason: str | None = None
 
     target_solid_set = {t.casefold() for t in cfg.target_solid_types}
     excluded_surface_set = {t.casefold() for t in cfg.excluded_surface_types}
@@ -70,6 +96,12 @@ def analyze_stream(
     total_solid_set = target_solid_set | excluded_surface_set
 
     for line_num, raw_line in enumerate(lines):
+        if line_ending is None:
+            if raw_line.endswith("\r\n"):
+                line_ending = "\r\n"
+            elif raw_line.endswith("\n"):
+                line_ending = "\n"
+
         if line_num == 0 and raw_line.startswith("\ufeff"):
             raw_line = raw_line[1:]
 
@@ -88,6 +120,13 @@ def analyze_stream(
         parsed = parse_line(raw_line)
 
         if parsed.is_layer_change:
+            if deferred_m200_reason is not None:
+                return StreamAnalysis(
+                    stats=[],
+                    skip_reason=deferred_m200_reason,
+                    has_sentinel=has_sentinel,
+                    line_ending=line_ending or "\n",
+                )
             if current_layer is not None:
                 stats.append(current_layer.to_stats())
             layer_idx += 1
@@ -97,7 +136,17 @@ def analyze_stream(
             continue
 
         if parsed.command is None:
-            if current_layer is not None:
+            if current_layer is None:
+                if parsed.is_sentinel:
+                    has_sentinel = True
+                    if stop_on_sentinel:
+                        return StreamAnalysis(
+                            stats=[],
+                            skip_reason=_SENTINEL_SKIP_REASON,
+                            has_sentinel=True,
+                            line_ending=line_ending or "\n",
+                        )
+            else:
                 if parsed.z_height is not None:
                     current_layer.z_height = parsed.z_height
                 if parsed.layer_height is not None:
@@ -133,7 +182,15 @@ def analyze_stream(
                 state.extrusion_mode = ExtrusionMode.RELATIVE
         elif cmd == "M200":
             if params.get("D", 0.0) > 0.0:
-                return ([], "Volumetric extrusion (M200) is unsupported")
+                if current_layer is None:
+                    deferred_m200_reason = _M200_SKIP_REASON
+                else:
+                    return StreamAnalysis(
+                        stats=[],
+                        skip_reason=_M200_SKIP_REASON,
+                        has_sentinel=has_sentinel,
+                        line_ending=line_ending or "\n",
+                    )
         elif cmd == "G92":
             if "E" in params:
                 e_reset = params["E"]
@@ -177,7 +234,53 @@ def analyze_stream(
                 if ctype == _TOP_SURFACE_TYPE:
                     current_layer.top_surface_e += delta_e
 
+    if deferred_m200_reason is not None:
+        return StreamAnalysis(
+            stats=[],
+            skip_reason=deferred_m200_reason,
+            has_sentinel=has_sentinel,
+            line_ending=line_ending or "\n",
+        )
+
     if current_layer is not None:
         stats.append(current_layer.to_stats())
 
-    return (stats, None)
+    return StreamAnalysis(
+        stats=stats,
+        skip_reason=None,
+        has_sentinel=has_sentinel,
+        line_ending=line_ending or "\n",
+    )
+
+
+def analyze_file_pass1(
+    path: Path,
+    cfg: HullGuardConfig,
+    *,
+    stop_on_sentinel: bool = False,
+) -> StreamAnalysis:
+    """Open a G-code file once for binary detection, preflight checks, and Pass-1 analysis."""
+    with path.open("rb") as bin_fh:
+        header_bytes = bin_fh.read(4)
+        if header_bytes.startswith(b"GCDE") or b"\x00" in header_bytes:
+            return StreamAnalysis(
+                stats=[],
+                skip_reason=_BINARY_SKIP_REASON,
+                has_sentinel=False,
+                line_ending="\n",
+            )
+        bin_fh.seek(0)
+        with io.TextIOWrapper(bin_fh, encoding="utf-8-sig", newline="") as text_fh:
+            return analyze_stream_with_header(text_fh, cfg, stop_on_sentinel=stop_on_sentinel)
+
+
+def analyze_stream(
+    lines: Iterable[str], cfg: HullGuardConfig
+) -> tuple[list[LayerStats], str | None]:
+    """Stream G-code lines in Pass 1 to collect per-layer extrusion statistics.
+
+    Returns `(layer_stats, skip_reason)`. If `M200` volumetric extrusion (`D > 0`)
+    is detected, aborts early and returns `([], "Volumetric extrusion (M200) is unsupported")`.
+    """
+    result = analyze_stream_with_header(lines, cfg, stop_on_sentinel=False)
+    return (result.stats, result.skip_reason)

@@ -363,3 +363,80 @@ class TestStreamingMemory:
         assert res.status is PipelineStatus.APPLIED
         assert res.layers_flagged == (20, 21, 22)
         assert peak < 50 * 1024 * 1024
+
+
+class TestSinglePassPreflight:
+    def test_sentinel_takes_precedence_over_m200_before_layer_zero(self, tmp_path: Path) -> None:
+        gcode = tmp_path / "m200_then_sentinel.gcode"
+        gcode.write_text(
+            (
+                "M200 D1.75\n"
+                "; HULLGUARD_APPLIED v1.0.0 cfg=00000000\n"
+                ";LAYER_CHANGE\n"
+                ";TYPE:Internal solid infill\n"
+                "G1 X10 Y10 E1.0\n"
+            ),
+            encoding="utf-8",
+        )
+        res = process_gcode_file(gcode, HullGuardConfig())
+        assert res.status is PipelineStatus.SKIPPED
+        assert res.reason == "Already processed by HullGuard"
+
+    def test_utf8_bom_on_sentinel_line_zero(self, tmp_path: Path) -> None:
+        gcode = tmp_path / "bom_line0_sentinel.gcode"
+        payload = "\ufeff; HULLGUARD_APPLIED v1.0.0 cfg=00000000\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n"
+        gcode.write_bytes(payload.encode("utf-8"))
+        res = process_gcode_file(gcode, HullGuardConfig())
+        assert res.status is PipelineStatus.SKIPPED
+        assert res.reason == "Already processed by HullGuard"
+
+    def test_process_gcode_file_opens_input_once_on_layerless_and_skipped_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        layerless = tmp_path / "layerless.gcode"
+        layerless.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+
+        sentinel = tmp_path / "sentinel.gcode"
+        sentinel.write_text(
+            "; header\n; HULLGUARD_APPLIED v1.0.0 cfg=00000000\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n",
+            encoding="utf-8",
+        )
+
+        m200 = tmp_path / "m200.gcode"
+        m200.write_text("M200 D1.75\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+
+        bgcode = tmp_path / "binary.bgcode"
+        bgcode.write_bytes(b"GCDE\x01\x00\x00\x00payload")
+
+        no_transition = tmp_path / "no_transition.gcode"
+        no_transition.write_text(
+            "M83\n;LAYER_CHANGE\n;TYPE:Outer wall\nG1 X10 Y10 E1.0\n",
+            encoding="utf-8",
+        )
+
+        orig_open = Path.open
+
+        for target, expected_reason in [
+            (layerless, "No layer markers found"),
+            (sentinel, "Already processed by HullGuard"),
+            (m200, "Volumetric extrusion (M200) is unsupported"),
+            (bgcode, "Binary G-code (.bgcode) is unsupported"),
+            (no_transition, "No transition layers required"),
+        ]:
+            open_count = 0
+
+            def counting_open(
+                self: Path, *args: object, _target: Path = target, **kwargs: object
+            ) -> object:
+                nonlocal open_count
+                if self == _target:
+                    open_count += 1
+                return orig_open(self, *args, **kwargs)  # type: ignore[arg-type]
+
+            monkeypatch.setattr(Path, "open", counting_open)
+            res = process_gcode_file(target, HullGuardConfig())
+            monkeypatch.setattr(Path, "open", orig_open)
+
+            assert res.status is PipelineStatus.SKIPPED
+            assert res.reason == expected_reason
+            assert open_count == 1, f"Expected 1 open for {target.name}, got {open_count}"
