@@ -35,7 +35,7 @@ def test_parser_is_stateless_and_exports_float_pattern() -> None:
             for alias in node.names:
                 imported_names.add(alias.name)
     assert "RewriteState" not in imported_names
-    assert FLOAT_PATTERN == r"[+-]?(?:\d+\.?\d*|\.\d+)"
+    assert FLOAT_PATTERN == r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
     assert "GCodeStateMachine" not in hullguard.__all__
     assert "MotionStep" not in hullguard.__all__
 

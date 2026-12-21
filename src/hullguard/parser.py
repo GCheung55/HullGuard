@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
-FLOAT_PATTERN = r"[+-]?(?:\d+\.?\d*|\.\d+)"
+FLOAT_PATTERN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
 
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
 _Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({FLOAT_PATTERN})")

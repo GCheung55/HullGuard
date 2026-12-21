@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import time
+from pathlib import Path
 
 import pytest
 
@@ -462,6 +464,87 @@ class TestReplaceParamToken:
             assert compile_calls == 1
         finally:
             rewriter._PARAM_RE_CACHE.pop("Z", None)
+
+    def test_scientific_notation_and_underscore_tokens_rewritten(self) -> None:
+        from hullguard.rewriter import _replace_param_token
+
+        assert _replace_param_token("G1 X10 Y10 E1e-2 F3000", "E", "0.00900") == (
+            "G1 X10 Y10 E0.00900 F3000"
+        )
+        assert _replace_param_token("G1 X10 Y10 e+1.5E+1*42", "E", "13.50000") == (
+            "G1 X10 Y10 E13.50000*42"
+        )
+        assert _replace_param_token("G1 X10 Y10 E1_000 F3000", "E", "900.00000") == (
+            "G1 X10 Y10 E900.00000 F3000"
+        )
+        assert _replace_param_token("G1 X10 Y10 e1_2.3_4*99", "E", "11.10600") == (
+            "G1 X10 Y10 E11.10600*99"
+        )
+
+    def test_skips_non_numeric_and_non_finite_tokens_and_handles_no_match(self) -> None:
+        from hullguard.rewriter import _replace_param_token
+
+        assert _replace_param_token("G1 X10 Efoo E1.5 F3000", "E", "1.35000") == (
+            "G1 X10 Efoo E1.35000 F3000"
+        )
+        assert _replace_param_token("G1 X10 Einf Enan E2.0", "E", "1.80000") == (
+            "G1 X10 Einf Enan E1.80000"
+        )
+        assert _replace_param_token("G1 X10 Y20 F3000", "E", "1.00000") == "G1 X10 Y20 F3000"
+        assert _replace_param_token("G1 X10 Enan F3000", "E", "1.00000") == "G1 X10 Enan F3000"
+
+    def test_long_leading_zero_scientific_notation_linear_time_pipeline(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from hullguard.pipeline import process_gcode_file
+
+        cfg = HullGuardConfig()
+        timings: dict[int, float] = {}
+
+        for n_zeros in (5000, 20000):
+            payload_e = "0" * n_zeros + "1e0"
+            gcode = (
+                "M83\n;LAYER_CHANGE\n;Z:0.2\n;HEIGHT:0.2\n;TYPE:Sparse infill\n"
+                "G1 X0 Y0\nG1 X10 Y10 E5.0\n"
+                ";LAYER_CHANGE\n;Z:0.4\n;HEIGHT:0.2\n;TYPE:Internal solid infill\n"
+                f"G1 X0 Y0\nG1 X10 Y10 E20.0\nG1 X20 Y20 E{payload_e}\n"
+            )
+            in_file = tmp_path / f"payload_{n_zeros}.gcode"
+            out_file = tmp_path / f"out_{n_zeros}.gcode"
+            in_file.write_text(gcode, encoding="utf-8")
+
+            t0 = time.perf_counter()
+            process_gcode_file(in_file, cfg, output_path=out_file)
+            timings[n_zeros] = time.perf_counter() - t0
+
+            out_lines = out_file.read_text(encoding="utf-8").splitlines()
+            assert out_lines[-1] == "G1 X20 Y20 E0.90000"
+
+        assert timings[20000] < 0.5
+        assert timings[20000] / max(timings[5000], 1e-6) < 8.0
+
+    def test_underscore_numeric_token_rewritten_in_pipeline(self) -> None:
+        cfg = HullGuardConfig(solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.2\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X0 Y0\n",
+            "G1 X10 Y10 E5.0\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.4\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X0 Y0\n",
+            "G1 X10 Y10 E20.0\n",
+            "G1 X20 Y20 E1_000*42 ; keep E1_000\n",
+        ]
+        out, _, _, counters = _run_pipeline_in_memory(lines, cfg)
+        assert counters.moves_flow_scaled == 2
+        assert "G1 X20 Y20 E900.00000*42 ; keep E1_000\n" in out
 
 
 class TestUnflaggedFastPath:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 
@@ -13,7 +14,6 @@ from hullguard.models import (
     RewriteState,
 )
 from hullguard.parser import (
-    FLOAT_PATTERN,
     ParsedLine,
     is_thumbnail_end_line,
     is_thumbnail_start_line,
@@ -22,7 +22,7 @@ from hullguard.parser import (
 from hullguard.state import MOTION_COMMANDS, GCodeStateMachine
 
 _E_PARAM_RE: re.Pattern[str] = re.compile(
-    rf"(?<=\s)E{FLOAT_PATTERN}(?=\s|$|\*)",
+    r"(?<=\s)E([^\s*]+)",
     re.IGNORECASE,
 )
 _PARAM_RE_CACHE: dict[str, re.Pattern[str]] = {"E": _E_PARAM_RE}
@@ -120,11 +120,18 @@ def _replace_param_token(code: str, letter: str, formatted_val: str) -> str:
     pattern = _PARAM_RE_CACHE.get(letter)
     if pattern is None:
         pattern = re.compile(
-            rf"(?<=\s){re.escape(letter)}{FLOAT_PATTERN}(?=\s|$|\*)",
+            rf"(?<=\s){re.escape(letter)}([^\s*]+)",
             re.IGNORECASE,
         )
         _PARAM_RE_CACHE[letter] = pattern
-    return pattern.sub(f"{letter}{formatted_val}", code, count=1)
+    for match in pattern.finditer(code):
+        try:
+            val = float(match.group(1))
+        except ValueError:
+            continue
+        if math.isfinite(val):
+            return f"{code[: match.start()]}{letter}{formatted_val}{code[match.end() :]}"
+    return code
 
 
 def _should_flush_local_g92(
