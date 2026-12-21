@@ -7,8 +7,10 @@ import re
 from tests._helpers import REPO_ROOT
 
 ORCA_CLOUD_DOC = REPO_ROOT / "docs" / "orca-cloud.md"
+CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 ORCACLOUD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "publish-orcacloud.yml"
+SETUP_PYTHON_ENV_ACTION = REPO_ROOT / ".github" / "actions" / "setup-python-env" / "action.yml"
 
 
 def test_orca_cloud_description_meets_platform_constraints() -> None:
@@ -60,3 +62,38 @@ def test_publish_orcacloud_workflow_configures_safe_oidc_publish() -> None:
 
     assert '-F "metadata=$metadata"' not in workflow
     assert "cat response.json" not in workflow
+
+
+def test_workflows_use_shared_setup_python_env_action() -> None:
+    assert SETUP_PYTHON_ENV_ACTION.is_file(), (
+        "Missing shared composite action .github/actions/setup-python-env/action.yml"
+    )
+    action = SETUP_PYTHON_ENV_ACTION.read_text(encoding="utf-8")
+    for required_fragment in (
+        "using: composite",
+        "python-version:",
+        'default: "3.12"',
+        "sync-args:",
+        'default: "--group dev"',
+        "uses: astral-sh/setup-uv@v10.4.2",
+        "enable-cache: true",
+        "uv python install",
+        "uv sync",
+    ):
+        assert required_fragment in action, (
+            f"Missing {required_fragment!r} in .github/actions/setup-python-env/action.yml"
+        )
+
+    run_count = len(re.findall(r"(?m)^\s+run:", action))
+    bash_shell_count = len(re.findall(r"(?m)^\s+shell:\s+bash\s*$", action))
+    assert run_count >= 2
+    assert bash_shell_count == run_count, (
+        "Every run step in setup-python-env/action.yml must declare shell: bash"
+    )
+
+    ci_workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    release_workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    assert "astral-sh/setup-uv" not in ci_workflow
+    assert "astral-sh/setup-uv" not in release_workflow
+    assert ci_workflow.count("uses: ./.github/actions/setup-python-env") == 3
+    assert release_workflow.count("uses: ./.github/actions/setup-python-env") == 1

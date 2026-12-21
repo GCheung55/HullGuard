@@ -21,16 +21,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+      - name: Set up Python ${{ matrix.python-version }} and dependencies
+        uses: ./.github/actions/setup-python-env
         with:
-          enable-cache: true
-
-      - name: Set up Python ${{ matrix.python-version }}
-        run: uv python install ${{ matrix.python-version }}
-
-      - name: Install project and dev dependencies
-        run: uv sync --group dev --python ${{ matrix.python-version }}
+          python-version: ${{ matrix.python-version }}
 
       - name: Run test suite with coverage and CLI idempotency smoke test
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' }}
@@ -69,16 +63,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+      - name: Set up Python and dependencies
+        uses: ./.github/actions/setup-python-env
         with:
-          enable-cache: true
-
-      - name: Set up Python 3.12
-        run: uv python install 3.12
-
-      - name: Install project, dev, and UI test dependencies
-        run: uv sync --group dev --group ui --python 3.12
+          sync-args: "--group dev --group ui"
 
       - name: Cache Playwright Chromium browser
         uses: actions/cache@v6
@@ -100,16 +88,8 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Set up Python 3.12
-        run: uv python install 3.12
-
-      - name: Install project and dev dependencies
-        run: uv sync --group dev --python 3.12
+      - name: Set up Python and dependencies
+        uses: ./.github/actions/setup-python-env
 
       - name: Run Ruff lint checks
         run: uv run --no-sync ruff check .
