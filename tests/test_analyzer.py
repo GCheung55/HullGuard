@@ -659,3 +659,37 @@ class TestThumbnailHelpers:
         out_text = out_file.read_text(encoding="utf-8")
         assert "G1 X99 Y99 E100.0\n" in out_text
         assert "G1 X50 Y10 E21.60000\n" in out_text
+
+
+class TestPass1StateIsolation:
+    def test_pass1_g92_does_not_mutate_pass2_only_fields(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.analyzer as analyzer_mod
+        from hullguard.models import RewriteState
+        from hullguard.state import GCodeStateMachine
+
+        captured_states: list[RewriteState] = []
+
+        def _make_machine(*, track_output_e: bool = True) -> GCodeStateMachine:
+            st = RewriteState(out_e=123.45, needs_m82_resync=True)
+            captured_states.append(st)
+            return GCodeStateMachine(state=st, track_output_e=track_output_e)
+
+        monkeypatch.setattr(analyzer_mod, "GCodeStateMachine", _make_machine)
+
+        lines = [
+            "M82\n",
+            "G92 E10.0 X1.0 Y2.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X11.0 Y2.0 E15.0\n",
+            "G92 E0\n",
+        ]
+        stats, reason = analyze_stream(lines, HullGuardConfig())
+        assert reason is None
+        assert stats[0].solid_infill_e == pytest.approx(5.0)
+        assert len(captured_states) == 1
+        assert captured_states[0].in_e == pytest.approx(0.0)
+        assert captured_states[0].out_e == pytest.approx(123.45)
+        assert captured_states[0].needs_m82_resync is True
