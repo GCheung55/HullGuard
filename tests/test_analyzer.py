@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -180,6 +181,31 @@ class TestParseLine:
         assert p_inline.params == {"X": 10.0, "Y": 20.0, "E": 0.5}
         assert p_inline.comment == "; TYPE:Wall outer"
         assert p_inline.feature_type is None
+
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            (";TYPE:Internal solid infill\n", "Internal solid infill"),
+            (";FEATURE:Outer wall\n", "Outer wall"),
+            (" ;  TYPE : \t Top surface  \t \r\n", "Top surface"),
+            ("; FEATURE:\tBridge infill   \n", "Bridge infill"),
+            (";TYPE:\n", None),
+            (" ;TYPE:    \n", None),
+            (";FEATURE: \t  \r\n", None),
+            (" ; FEATURE :   ", None),
+        ],
+    )
+    def test_feature_type_trimming_and_empty_values(self, line: str, expected: str | None) -> None:
+        assert parse_line(line).feature_type == expected
+
+    def test_feature_type_long_whitespace_linear_time(self) -> None:
+        expected = "a" + (" " * 20_000) + "x"
+        payload = f";TYPE:{expected}\n"
+        start = time.perf_counter()
+        parsed = parse_line(payload)
+        elapsed = time.perf_counter() - start
+        assert parsed.feature_type == expected
+        assert elapsed < 0.2
 
     def test_checksums_line_numbers_and_canonical_opcodes(self) -> None:
         # Standalone checksum or line number yields no command.

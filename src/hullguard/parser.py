@@ -13,7 +13,7 @@ FLOAT_PATTERN = r"[+-]?(?:\d+\.?\d*|\.\d+)"
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
 _Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
 _LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
-_FEATURE_TYPE_RE = re.compile(r"^;\s*(?:TYPE|FEATURE)\s*:\s*(.+?)\s*$")
+_FEATURE_TYPE_RE = re.compile(r"^;\s*(?:TYPE|FEATURE)\s*:(.*)$")
 _WIPE_START_RE = re.compile(r"^;\s*WIPE_START\b")
 _WIPE_END_RE = re.compile(r"^;\s*WIPE_END\b")
 _BOUNDARY_RESET_RE = re.compile(r"^;\s*(?:CP TOOLCHANGE START|EXECUTABLE_BLOCK_END)\b")
@@ -151,7 +151,9 @@ def parse_line(line: str) -> ParsedLine:
             if body_comment.startswith(("TYPE", "FEATURE")):
                 ft_match = _FEATURE_TYPE_RE.match(comment)
                 if ft_match:
-                    return ParsedLine(line, code, comment, newline, feature_type=ft_match.group(1))
+                    feature_type = ft_match.group(1).strip()
+                    if feature_type:
+                        return ParsedLine(line, code, comment, newline, feature_type=feature_type)
             elif body_comment.startswith("WIPE_"):
                 if body_comment.startswith("WIPE_START") and _WIPE_START_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_wipe_start=True)
