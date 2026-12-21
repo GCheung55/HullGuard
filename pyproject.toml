@@ -44,7 +44,7 @@ path = "src/hullguard/_version.py"
 packages = ["src/hullguard"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
 markers = ["browser: Playwright Chromium behavioral tests for the custom config UI"]

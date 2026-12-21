@@ -8,16 +8,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hullguard.config import HullGuardConfig
-from hullguard.models import LayerStats, RewriteState
+from hullguard.models import LayerStats
 from hullguard.parser import (
-    MOTION_COMMANDS,
-    apply_comment_directives,
-    apply_modal_or_reset,
-    apply_motion_step,
     is_thumbnail_end_line,
     is_thumbnail_start_line,
     parse_line,
 )
+from hullguard.state import MOTION_COMMANDS, GCodeStateMachine
 
 _BRIDGE_TYPES: frozenset[str] = frozenset({"bridge", "internal bridge"})
 _INTERNAL_BRIDGE_TYPE: str = "internal bridge"
@@ -80,7 +77,8 @@ def analyze_stream_with_header(
     layer 0 is deferred until the first layer change or EOF so a header sentinel
     appearing later still takes precedence.
     """
-    state = RewriteState()
+    machine = GCodeStateMachine(track_output_e=False)
+    state = machine.state
     stats: list[LayerStats] = []
     current_layer: _LayerAccumulator | None = None
     layer_idx = -1
@@ -131,8 +129,7 @@ def analyze_stream_with_header(
                 stats.append(current_layer.to_stats())
             layer_idx += 1
             current_layer = _LayerAccumulator(index=layer_idx)
-            state.current_type = ""
-            state.in_wipe = False
+            machine.on_layer_change()
             continue
 
         if parsed.command is None:
@@ -151,14 +148,15 @@ def analyze_stream_with_header(
                     current_layer.z_height = parsed.z_height
                 if parsed.layer_height is not None:
                     current_layer.layer_height = parsed.layer_height
-                apply_comment_directives(state, parsed)
+                machine.apply_comment_directives(parsed)
             continue
 
         cmd = parsed.command
         params = parsed.params
 
-        if apply_modal_or_reset(state, cmd, params):
+        if machine.apply_modal_or_reset(cmd, params):
             continue
+
         if cmd == "M200":
             if params.get("D", 0.0) > 0.0:
                 if current_layer is None:
@@ -171,23 +169,22 @@ def analyze_stream_with_header(
                         line_ending=line_ending or "\n",
                     )
         elif cmd in MOTION_COMMANDS:
-            step = apply_motion_step(state, cmd, params)
+            step = machine.apply_motion(cmd, params)
 
             if current_layer is not None and step.is_extruding_xy and not state.in_wipe:
-                delta_e = step.delta_e
                 ctype = state.current_type
                 if ctype in target_solid_set and ctype not in excluded_surface_set:
-                    current_layer.solid_infill_e += delta_e
+                    current_layer.solid_infill_e += step.delta_e
                 if ctype in total_solid_set:
-                    current_layer.total_solid_e += delta_e
+                    current_layer.total_solid_e += step.delta_e
                 if ctype == _SPARSE_TYPE:
-                    current_layer.sparse_infill_e += delta_e
+                    current_layer.sparse_infill_e += step.delta_e
                 if ctype in _BRIDGE_TYPES:
-                    current_layer.bridge_e += delta_e
+                    current_layer.bridge_e += step.delta_e
                 if ctype == _INTERNAL_BRIDGE_TYPE:
-                    current_layer.internal_bridge_e += delta_e
+                    current_layer.internal_bridge_e += step.delta_e
                 if ctype == _TOP_SURFACE_TYPE:
-                    current_layer.top_surface_e += delta_e
+                    current_layer.top_surface_e += step.delta_e
 
     if deferred_m200_reason is not None:
         return StreamAnalysis(

@@ -3,26 +3,14 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import os
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-DEV_SCRIPT = REPO_ROOT / "scripts" / "dev.py"
-
-
-def _load_dev_module() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("hullguard_dev_script", DEV_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+from tests._helpers import REPO_ROOT, load_script_module
 
 
 def _make_python_bin(venv_dir: Path) -> Path:
@@ -35,7 +23,7 @@ def _make_python_bin(venv_dir: Path) -> Path:
 def test_resolve_python_prefers_local_then_main_worktree_then_sys_executable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    dev = _load_dev_module()
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     worktree_root = tmp_path / "repo" / ".worktrees" / "feat-a"
     main_root = tmp_path / "repo"
     (worktree_root / "src").mkdir(parents=True)
@@ -70,7 +58,7 @@ def test_resolve_python_prefers_local_then_main_worktree_then_sys_executable(
 def test_run_tests_prepends_worktree_src_to_pythonpath_for_pytest_and_smoke(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    dev = _load_dev_module()
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     (tmp_path / "src").mkdir(parents=True)
     (tmp_path / "tests" / "fixtures").mkdir(parents=True)
     (tmp_path / "tests" / "fixtures" / "benchy_klipper.gcode").write_text(
@@ -127,7 +115,7 @@ def test_run_tests_prepends_worktree_src_to_pythonpath_for_pytest_and_smoke(
 
 
 def test_bump_version_updates_version_file_and_rejects_invalid_semver(tmp_path: Path) -> None:
-    dev = _load_dev_module()
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     (tmp_path / "src" / "hullguard").mkdir(parents=True)
     version_py = tmp_path / "src" / "hullguard" / "_version.py"
     version_py.write_text('"""HullGuard version"""\n__version__ = "0.0.3"\n', encoding="utf-8")
@@ -150,7 +138,7 @@ def test_bump_version_updates_version_file_and_rejects_invalid_semver(tmp_path: 
 def test_bump_version_syncs_docs_preserves_history_and_respects_no_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    dev = _load_dev_module()
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     (tmp_path / "src" / "hullguard").mkdir(parents=True)
     (tmp_path / "src" / "hullguard" / "_version.py").write_text(
         '__version__ = "0.0.4"\n', encoding="utf-8"
@@ -215,7 +203,7 @@ def test_bump_version_syncs_docs_preserves_history_and_respects_no_lock(
 def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    dev = _load_dev_module()
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     (tmp_path / "src" / "hullguard").mkdir(parents=True)
     (tmp_path / "src" / "hullguard" / "_version.py").write_text(
         '__version__ = "0.0.4"\n', encoding="utf-8"
@@ -278,7 +266,7 @@ def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
 
 
 def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(tmp_path: Path) -> None:
-    dev = _load_dev_module()
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
 
     # Passes on actual repository
     checked = dev.check_docs(repo_root=REPO_ROOT)
@@ -327,7 +315,7 @@ def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(tmp_path: Pat
 
 
 def test_dev_parser_subcommands_and_flags() -> None:
-    dev = _load_dev_module()
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     parser = dev.build_parser()
 
     test_args = parser.parse_args(["test"])

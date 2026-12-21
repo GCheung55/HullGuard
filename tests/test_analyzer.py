@@ -17,8 +17,7 @@ from hullguard import (
 )
 from hullguard.analyzer import analyze_stream_with_header
 from hullguard.parser import _normalize_opcode, is_thumbnail_end_line, is_thumbnail_start_line
-
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
+from tests._helpers import FIXTURES_DIR
 
 
 class TestParseLine:
@@ -662,188 +661,22 @@ class TestThumbnailHelpers:
         assert "G1 X50 Y10 E21.60000\n" in out_text
 
 
-class TestSharedParserStateHelpers:
-    def test_shared_constants_exported_from_parser(self) -> None:
-        from hullguard.parser import (
-            ARC_COMMANDS,
-            EXTRUDING_COMMANDS,
-            FLOAT_PATTERN,
-            MOTION_COMMANDS,
-        )
-
-        assert FLOAT_PATTERN == r"[+-]?(?:\d+\.?\d*|\.\d+)"
-        assert isinstance(MOTION_COMMANDS, frozenset)
-        assert isinstance(EXTRUDING_COMMANDS, frozenset)
-        assert isinstance(ARC_COMMANDS, frozenset)
-        assert set(MOTION_COMMANDS) == {"G0", "G1", "G2", "G3"}
-        assert set(EXTRUDING_COMMANDS) == {"G1", "G2", "G3"}
-        assert set(ARC_COMMANDS) == {"G2", "G3"}
-
-    def test_apply_comment_directives_transitions(self) -> None:
-        from hullguard.models import RewriteState
-        from hullguard.parser import apply_comment_directives
-
-        state = RewriteState()
-
-        # Feature type normalizes case and clears in_wipe
-        state.in_wipe = True
-        apply_comment_directives(state, parse_line("; TYPE: Internal Solid Infill\n"))
-        assert state.current_type == "internal solid infill"
-        assert state.in_wipe is False
-
-        # Wipe start/end toggle in_wipe without clearing current_type
-        apply_comment_directives(state, parse_line("; WIPE_START\n"))
-        assert state.in_wipe is True
-        assert state.current_type == "internal solid infill"
-
-        apply_comment_directives(state, parse_line("; WIPE_END\n"))
-        assert state.in_wipe is False
-        assert state.current_type == "internal solid infill"
-
-        # Boundary reset clears both current_type and in_wipe
-        state.in_wipe = True
-        apply_comment_directives(state, parse_line("; CP TOOLCHANGE START\n"))
-        assert state.current_type == ""
-        assert state.in_wipe is False
-
-        # Unrelated comment leaves state untouched
-        state.current_type = "outer wall"
-        state.in_wipe = True
-        apply_comment_directives(state, parse_line("; regular comment\n"))
-        assert state.current_type == "outer wall"
-        assert state.in_wipe is True
-
-    def test_apply_modal_or_reset_modes_and_sync_output_e_flag(self) -> None:
-        from hullguard.models import ExtrusionMode, RewriteState
-        from hullguard.parser import apply_modal_or_reset
-
-        state = RewriteState()
-
-        # Implicit Marlin G91/G90 toggle extrusion_mode when explicit_e_mode is False
-        assert apply_modal_or_reset(state, "G91", {}) is True
-        assert state.xyz_relative is True
-        assert state.extrusion_mode is ExtrusionMode.RELATIVE
-        assert state.explicit_e_mode is False
-
-        assert apply_modal_or_reset(state, "G90", {}) is True
-        assert state.xyz_relative is False
-        assert state.extrusion_mode is ExtrusionMode.ABSOLUTE
-
-        # Explicit M82/M83 lock extrusion_mode against subsequent G91/G90
-        assert apply_modal_or_reset(state, "M82", {}) is True
-        assert state.extrusion_mode is ExtrusionMode.ABSOLUTE
-        assert state.explicit_e_mode is True
-
-        assert apply_modal_or_reset(state, "G91", {}) is True
-        assert state.xyz_relative is True
-        assert state.extrusion_mode is ExtrusionMode.ABSOLUTE
-
-        assert apply_modal_or_reset(state, "M83", {}) is True
-        assert state.extrusion_mode is ExtrusionMode.RELATIVE
-        assert state.explicit_e_mode is True
-
-        assert apply_modal_or_reset(state, "G90", {}) is True
-        assert state.xyz_relative is False
-        assert state.extrusion_mode is ExtrusionMode.RELATIVE
-
-        # G92 with default sync_output_e=False updates in_e/X/Y only (Pass 1)
-        state.out_e = 99.0
-        state.needs_m82_resync = True
-        assert apply_modal_or_reset(state, "G92", {"E": 12.5, "X": 1.0, "Y": 2.0}) is True
-        assert state.in_e == 12.5
-        assert state.cur_x == 1.0
-        assert state.cur_y == 2.0
-        assert state.out_e == 99.0
-        assert state.needs_m82_resync is True
-
-        # G92 with sync_output_e=True also resets out_e and needs_m82_resync (Pass 2)
-        assert apply_modal_or_reset(state, "G92", {"E": 5.0, "X": 3.0}, sync_output_e=True) is True
-        assert state.in_e == 5.0
-        assert state.out_e == 5.0
-        assert state.needs_m82_resync is False
-        assert state.cur_x == 3.0
-        assert state.cur_y == 2.0
-
-        # Non-modal commands return False
-        assert apply_modal_or_reset(state, "G1", {"X": 10.0}) is False
-        assert apply_modal_or_reset(state, "M200", {"D": 1.75}) is False
-
-    def test_apply_motion_step_m82_m83_arcs_and_g0(self) -> None:
-        from hullguard.models import ExtrusionMode, RewriteState
-        from hullguard.parser import apply_motion_step
-
-        # M82 absolute extrusion + absolute XY
-        state = RewriteState(extrusion_mode=ExtrusionMode.ABSOLUTE, in_e=2.0)
-        step1 = apply_motion_step(state, "G1", {"X": 10.0, "Y": 10.0, "E": 5.0})
-        assert step1.has_e is True
-        assert step1.e_val == pytest.approx(5.0)
-        assert step1.delta_e == pytest.approx(3.0)
-        assert step1.has_xy_disp is True
-        assert step1.is_arc is False
-        assert step1.is_extruding_xy is True
-        assert state.in_e == pytest.approx(5.0)
-        assert (state.cur_x, state.cur_y) == (10.0, 10.0)
-
-        # Stationary E-only move (prime) is not extruding XY
-        step2 = apply_motion_step(state, "G1", {"X": 10.0, "Y": 10.0, "E": 7.0})
-        assert step2.delta_e == pytest.approx(2.0)
-        assert step2.has_xy_disp is False
-        assert step2.is_extruding_xy is False
-        assert state.in_e == pytest.approx(7.0)
-
-        # Full-circle arc with same XY qualifies via is_arc
-        step3 = apply_motion_step(state, "G2", {"X": 10.0, "Y": 10.0, "I": 5.0, "J": 0.0, "E": 9.0})
-        assert step3.is_arc is True
-        assert step3.has_xy_disp is False
-        assert step3.is_extruding_xy is True
-        assert step3.delta_e == pytest.approx(2.0)
-
-        # G3 with R parameter qualifies as arc
-        step4 = apply_motion_step(state, "G3", {"X": 10.0, "Y": 10.0, "R": 2.5, "E": 10.5})
-        assert step4.is_arc is True
-        assert step4.is_extruding_xy is True
-
-        # G0 never counts as extruding XY even with positive E and XY displacement
-        step5 = apply_motion_step(state, "G0", {"X": 20.0, "Y": 20.0, "E": 12.0})
-        assert step5.has_e is True
-        assert step5.has_xy_disp is True
-        assert step5.is_extruding_xy is False
-        assert state.in_e == pytest.approx(12.0)
-
-        # M83 relative extrusion + G91 relative XY
-        rel_state = RewriteState(
-            extrusion_mode=ExtrusionMode.RELATIVE,
-            xyz_relative=True,
-            cur_x=10.0,
-            cur_y=5.0,
-            in_e=1.0,
-        )
-        rel_step = apply_motion_step(rel_state, "G1", {"X": 4.0, "Y": 0.0, "E": 2.5})
-        assert rel_step.delta_e == pytest.approx(2.5)
-        assert rel_step.is_extruding_xy is True
-        assert rel_state.in_e == pytest.approx(3.5)
-        assert (rel_state.cur_x, rel_state.cur_y) == (14.0, 5.0)
-
-        # Retraction (negative E) with XY displacement is not extruding XY
-        retract_step = apply_motion_step(rel_state, "G1", {"X": 1.0, "E": -0.5})
-        assert retract_step.delta_e == pytest.approx(-0.5)
-        assert retract_step.is_extruding_xy is False
-        assert rel_state.in_e == pytest.approx(3.0)
-
+class TestPass1StateIsolation:
     def test_pass1_g92_does_not_mutate_pass2_only_fields(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import hullguard.analyzer as analyzer_mod
         from hullguard.models import RewriteState
+        from hullguard.state import GCodeStateMachine
 
         captured_states: list[RewriteState] = []
 
-        def _make_state() -> RewriteState:
+        def _make_machine(*, track_output_e: bool = True) -> GCodeStateMachine:
             st = RewriteState(out_e=123.45, needs_m82_resync=True)
             captured_states.append(st)
-            return st
+            return GCodeStateMachine(state=st, track_output_e=track_output_e)
 
-        monkeypatch.setattr(analyzer_mod, "RewriteState", _make_state)
+        monkeypatch.setattr(analyzer_mod, "GCodeStateMachine", _make_machine)
 
         lines = [
             "M82\n",

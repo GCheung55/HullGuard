@@ -14,15 +14,12 @@ from hullguard.models import (
 )
 from hullguard.parser import (
     FLOAT_PATTERN,
-    MOTION_COMMANDS,
     ParsedLine,
-    apply_comment_directives,
-    apply_modal_or_reset,
-    apply_motion_step,
     is_thumbnail_end_line,
     is_thumbnail_start_line,
     parse_line,
 )
+from hullguard.state import MOTION_COMMANDS, GCodeStateMachine
 
 _E_PARAM_RE: re.Pattern[str] = re.compile(
     rf"(?<=\s)E{FLOAT_PATTERN}(?=\s|$|\*)",
@@ -165,7 +162,8 @@ def rewrite_stream(
     counters: RewriteCounters | None = None,
 ) -> Iterator[str]:
     """Stream G-code lines in Pass 2, applying internal solid-infill flow attenuation."""
-    state = RewriteState()
+    machine = GCodeStateMachine(track_output_e=True)
+    state = machine.state
     layer_idx = -1
     in_thumbnail = False
     sentinel_emitted = False
@@ -232,8 +230,7 @@ def rewrite_stream(
             if c0 == ";":
                 if _is_layer_change_comment(stripped):
                     layer_idx += 1
-                    state.current_type = ""
-                    state.in_wipe = False
+                    machine.on_layer_change()
                     current_layer_mult = flagged_map.get(layer_idx)
                     if current_layer_mult is not None:
                         _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line)
@@ -310,8 +307,7 @@ def rewrite_stream(
                 yield sentinel_line
                 sentinel_emitted = True
             layer_idx += 1
-            state.current_type = ""
-            state.in_wipe = False
+            machine.on_layer_change()
             current_layer_mult = flagged_map.get(layer_idx)
             yield raw_line
             if cfg.emit_debug_comments:
@@ -338,7 +334,7 @@ def rewrite_stream(
         cmd = parsed.command
         if cmd is None:
             if layer_idx >= 0:
-                apply_comment_directives(state, parsed)
+                machine.apply_comment_directives(parsed)
             yield raw_line
             if layer_idx == -1 and parsed.is_header_block_end and not sentinel_emitted:
                 yield sentinel_line
@@ -347,7 +343,7 @@ def rewrite_stream(
 
         params = parsed.params
 
-        if apply_modal_or_reset(state, cmd, params, sync_output_e=True):
+        if machine.apply_modal_or_reset(cmd, params):
             yield raw_line
             if (
                 cmd == "G92"
@@ -362,14 +358,9 @@ def rewrite_stream(
             continue
 
         if cmd in MOTION_COMMANDS:
-            step = apply_motion_step(state, cmd, params)
+            step = machine.apply_motion(cmd, params, pre_layer=(layer_idx == -1))
 
             if layer_idx == -1:
-                if step.has_e:
-                    if state.extrusion_mode is ExtrusionMode.RELATIVE:
-                        state.out_e += step.e_val
-                    else:
-                        state.out_e = step.e_val
                 yield raw_line
                 continue
 
