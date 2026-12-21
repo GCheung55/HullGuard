@@ -27,6 +27,7 @@ _RELEVANT_3MF_KEYS: tuple[str, ...] = (
 )
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_MAX_3MF_SETTINGS_BYTES = 10 * 1024 * 1024  # 10 MiB
 
 
 def _sanitize_terminal_text(value: object) -> str:
@@ -90,7 +91,22 @@ def read_3mf_settings(path: Path | str) -> tuple[dict[str, Any], str | None]:
             if target_name is None:
                 return ({}, "Metadata/project_settings.config not found in .3mf archive")
 
-            raw_bytes = zf.read(target_name)
+            info = zf.getinfo(target_name)
+            if info.file_size > _MAX_3MF_SETTINGS_BYTES:
+                return (
+                    {},
+                    "Metadata/project_settings.config exceeds maximum allowed size "
+                    f"({_MAX_3MF_SETTINGS_BYTES} bytes)",
+                )
+
+            with zf.open(info, "r") as member:
+                raw_bytes = member.read(_MAX_3MF_SETTINGS_BYTES + 1)
+            if len(raw_bytes) > _MAX_3MF_SETTINGS_BYTES:
+                return (
+                    {},
+                    "Metadata/project_settings.config exceeds maximum allowed size "
+                    f"({_MAX_3MF_SETTINGS_BYTES} bytes)",
+                )
     except zipfile.BadZipFile:
         return ({}, f"Invalid or corrupted .3mf zip archive: {archive_path.name}")
 
