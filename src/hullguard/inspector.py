@@ -123,11 +123,11 @@ def inspect_gcode_file(
     has_sentinel = analysis.has_sentinel
     line_ending_label = "CRLF" if analysis.line_ending == "\r\n" else "LF"
 
-    if analysis.skip_reason is not None:
+    def _skipped_report(reason: str) -> InspectionReport:
         return InspectionReport(
             gcode_path=str(src_path),
             status="skipped",
-            reason=analysis.skip_reason,
+            reason=reason,
             has_sentinel=has_sentinel,
             line_ending=line_ending_label,
             layers_analyzed=0,
@@ -138,24 +138,14 @@ def inspect_gcode_file(
             project_settings=project_settings,
             project_settings_warning=project_settings_warning,
         )
+
+    if analysis.skip_reason is not None:
+        return _skipped_report(analysis.skip_reason)
 
     stats = analysis.stats
 
     if len(stats) == 0:
-        return InspectionReport(
-            gcode_path=str(src_path),
-            status="skipped",
-            reason="No layer markers found",
-            has_sentinel=has_sentinel,
-            line_ending=line_ending_label,
-            layers_analyzed=0,
-            layers_flagged=(),
-            layers_protected=(),
-            estimated_total_e_delta=0.0,
-            layers=(),
-            project_settings=project_settings,
-            project_settings_warning=project_settings_warning,
-        )
+        return _skipped_report("No layer markers found")
 
     multipliers, reasons = diagnose_layer_flow_multipliers(stats, cfg)
     if not cfg.enabled or cfg.solid_flow_mult >= 1.0:

@@ -5,7 +5,10 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
+from typing import IO, Any, Literal, overload
 
 from hullguard._version import __version__
 from hullguard.analyzer import analyze_file_pass1
@@ -17,7 +20,34 @@ from hullguard.solver import compute_layer_flow_multipliers
 _CHUNK_BYTES = 1024 * 1024
 
 
-def _copy_verbatim_atomic(src: Path, dst: Path) -> None:
+@overload
+def _atomic_write_file(
+    dst: Path,
+    *,
+    mode: Literal["wb"] = "wb",
+    encoding: None = None,
+    newline: None = None,
+) -> AbstractContextManager[IO[bytes]]: ...
+
+
+@overload
+def _atomic_write_file(
+    dst: Path,
+    *,
+    mode: Literal["w"],
+    encoding: str = "utf-8",
+    newline: str = "",
+) -> AbstractContextManager[IO[str]]: ...
+
+
+@contextmanager
+def _atomic_write_file(
+    dst: Path,
+    *,
+    mode: Literal["wb", "w"] = "wb",
+    encoding: str | None = None,
+    newline: str | None = None,
+) -> Iterator[IO[Any]]:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
     replaced = False
@@ -27,15 +57,22 @@ def _copy_verbatim_atomic(src: Path, dst: Path) -> None:
             prefix=".hullguard_",
             suffix=".tmp",
             delete=False,
+            mode=mode,
+            encoding=encoding,
+            newline=newline,
         ) as tmp_fh:
             tmp_path = Path(tmp_fh.name)
-            with src.open("rb") as src_fh:
-                shutil.copyfileobj(src_fh, tmp_fh, length=_CHUNK_BYTES)
+            yield tmp_fh
         os.replace(tmp_path, dst)
         replaced = True
     finally:
         if not replaced and tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
+
+
+def _copy_verbatim_atomic(src: Path, dst: Path) -> None:
+    with _atomic_write_file(dst, mode="wb") as tmp_fh, src.open("rb") as src_fh:
+        shutil.copyfileobj(src_fh, tmp_fh, length=_CHUNK_BYTES)
 
 
 def process_gcode_file(
@@ -80,38 +117,20 @@ def process_gcode_file(
     effective_mults = layer_flow_mults
     counters = RewriteCounters()
 
-    if not is_in_place:
-        dst_path.parent.mkdir(parents=True, exist_ok=True)
-
-    tmp_path: Path | None = None
-    replaced = False
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=dst_path.parent,
-            prefix=".hullguard_",
-            suffix=".tmp",
-            delete=False,
-            mode="w",
-            encoding="utf-8",
-            newline="",
-        ) as tmp_fh:
-            tmp_path = Path(tmp_fh.name)
-            with src_path.open("r", encoding="utf-8-sig", newline="") as src_fh:
-                for out_line in rewrite_stream(
-                    src_fh,
-                    stats,
-                    effective_mults,
-                    cfg,
-                    version=__version__,
-                    line_ending=line_ending,
-                    counters=counters,
-                ):
-                    tmp_fh.write(out_line)
-        os.replace(tmp_path, dst_path)
-        replaced = True
-    finally:
-        if not replaced and tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+    with (
+        _atomic_write_file(dst_path, mode="w", encoding="utf-8", newline="") as tmp_fh,
+        src_path.open("r", encoding="utf-8-sig", newline="") as src_fh,
+    ):
+        for out_line in rewrite_stream(
+            src_fh,
+            stats,
+            effective_mults,
+            cfg,
+            version=__version__,
+            line_ending=line_ending,
+            counters=counters,
+        ):
+            tmp_fh.write(out_line)
 
     return PipelineResult(
         status=PipelineStatus.APPLIED,
