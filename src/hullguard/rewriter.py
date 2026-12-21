@@ -13,23 +13,20 @@ from hullguard.models import (
     RewriteState,
 )
 from hullguard.parser import (
+    FLOAT_PATTERN,
     ParsedLine,
-    apply_motion_xy,
     is_thumbnail_end_line,
     is_thumbnail_start_line,
     parse_line,
 )
+from hullguard.state import MOTION_COMMANDS, GCodeStateMachine
 
-_FLOAT_PATTERN = r"[+-]?(?:\d+\.?\d*|\.\d+)"
 _E_PARAM_RE: re.Pattern[str] = re.compile(
-    rf"(?<=\s)E{_FLOAT_PATTERN}(?=\s|$|\*)",
+    rf"(?<=\s)E{FLOAT_PATTERN}(?=\s|$|\*)",
     re.IGNORECASE,
 )
 _PARAM_RE_CACHE: dict[str, re.Pattern[str]] = {"E": _E_PARAM_RE}
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
-_MOTION_COMMANDS: frozenset[str] = frozenset({"G0", "G1", "G2", "G3"})
-_EXTRUDING_COMMANDS: frozenset[str] = frozenset({"G1", "G2", "G3"})
-_ARC_COMMANDS: frozenset[str] = frozenset({"G2", "G3"})
 
 
 def _norm_zero(val: float) -> float:
@@ -123,7 +120,7 @@ def _replace_param_token(code: str, letter: str, formatted_val: str) -> str:
     pattern = _PARAM_RE_CACHE.get(letter)
     if pattern is None:
         pattern = re.compile(
-            rf"(?<=\s){re.escape(letter)}{_FLOAT_PATTERN}(?=\s|$|\*)",
+            rf"(?<=\s){re.escape(letter)}{FLOAT_PATTERN}(?=\s|$|\*)",
             re.IGNORECASE,
         )
         _PARAM_RE_CACHE[letter] = pattern
@@ -165,7 +162,8 @@ def rewrite_stream(
     counters: RewriteCounters | None = None,
 ) -> Iterator[str]:
     """Stream G-code lines in Pass 2, applying internal solid-infill flow attenuation."""
-    state = RewriteState()
+    machine = GCodeStateMachine(track_output_e=True)
+    state = machine.state
     layer_idx = -1
     in_thumbnail = False
     sentinel_emitted = False
@@ -232,8 +230,7 @@ def rewrite_stream(
             if c0 == ";":
                 if _is_layer_change_comment(stripped):
                     layer_idx += 1
-                    state.current_type = ""
-                    state.in_wipe = False
+                    machine.on_layer_change()
                     current_layer_mult = flagged_map.get(layer_idx)
                     if current_layer_mult is not None:
                         _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line)
@@ -310,8 +307,7 @@ def rewrite_stream(
                 yield sentinel_line
                 sentinel_emitted = True
             layer_idx += 1
-            state.current_type = ""
-            state.in_wipe = False
+            machine.on_layer_change()
             current_layer_mult = flagged_map.get(layer_idx)
             yield raw_line
             if cfg.emit_debug_comments:
@@ -338,16 +334,7 @@ def rewrite_stream(
         cmd = parsed.command
         if cmd is None:
             if layer_idx >= 0:
-                if parsed.feature_type is not None:
-                    state.current_type = parsed.feature_type.casefold()
-                    state.in_wipe = False
-                elif parsed.is_wipe_start:
-                    state.in_wipe = True
-                elif parsed.is_wipe_end:
-                    state.in_wipe = False
-                elif parsed.is_boundary_reset:
-                    state.current_type = ""
-                    state.in_wipe = False
+                machine.apply_comment_directives(parsed)
             yield raw_line
             if layer_idx == -1 and parsed.is_header_block_end and not sentinel_emitted:
                 yield sentinel_line
@@ -356,41 +343,11 @@ def rewrite_stream(
 
         params = parsed.params
 
-        if cmd == "M82":
-            state.extrusion_mode = ExtrusionMode.ABSOLUTE
-            state.explicit_e_mode = True
-            yield raw_line
-            continue
-        if cmd == "M83":
-            state.extrusion_mode = ExtrusionMode.RELATIVE
-            state.explicit_e_mode = True
-            yield raw_line
-            continue
-        if cmd == "G90":
-            state.xyz_relative = False
-            if not state.explicit_e_mode:
-                state.extrusion_mode = ExtrusionMode.ABSOLUTE
-            yield raw_line
-            continue
-        if cmd == "G91":
-            state.xyz_relative = True
-            if not state.explicit_e_mode:
-                state.extrusion_mode = ExtrusionMode.RELATIVE
-            yield raw_line
-            continue
-        if cmd == "G92":
-            if "E" in params:
-                e_reset = params["E"]
-                state.in_e = e_reset
-                state.out_e = e_reset
-                state.needs_m82_resync = False
-            if "X" in params:
-                state.cur_x = params["X"]
-            if "Y" in params:
-                state.cur_y = params["Y"]
+        if machine.apply_modal_or_reset(cmd, params):
             yield raw_line
             if (
-                layer_idx > max_flagged_layer
+                cmd == "G92"
+                and layer_idx > max_flagged_layer
                 and not state.needs_m82_resync
                 and abs(state.out_e - state.in_e) <= 1e-6
             ):
@@ -400,56 +357,31 @@ def rewrite_stream(
                 return
             continue
 
-        if cmd in _MOTION_COMMANDS:
-            has_xy_disp = apply_motion_xy(state, params)
-            has_e = "E" in params
+        if cmd in MOTION_COMMANDS:
+            step = machine.apply_motion(cmd, params, pre_layer=(layer_idx == -1))
 
             if layer_idx == -1:
-                if has_e:
-                    e_val = params["E"]
-                    if state.extrusion_mode is ExtrusionMode.RELATIVE:
-                        state.in_e += e_val
-                        state.out_e += e_val
-                    else:
-                        state.in_e = e_val
-                        state.out_e = e_val
                 yield raw_line
                 continue
 
             new_code = parsed.code
             modified = False
 
-            delta_e = 0.0
-            e_val = 0.0
-            if has_e:
-                e_val = params["E"]
-                if state.extrusion_mode is ExtrusionMode.RELATIVE:
-                    delta_e = e_val
-                    state.in_e += e_val
-                else:
-                    delta_e = e_val - state.in_e
-                    state.in_e = e_val
-
-            is_arc = cmd in _ARC_COMMANDS and ("I" in params or "J" in params or "R" in params)
-            is_extruding_xy = (
-                cmd in _EXTRUDING_COMMANDS and has_e and delta_e > 0.0 and (is_arc or has_xy_disp)
-            )
-
-            if has_e:
+            if step.has_e:
                 scale = (
                     current_layer_mult
                     if (
                         not state.in_wipe
                         and current_layer_mult is not None
                         and state.current_type in effective_target_solid
-                        and is_extruding_xy
+                        and step.is_extruding_xy
                     )
                     else 1.0
                 )
                 if scale != 1.0 and counters is not None:
                     counters.moves_flow_scaled += 1
 
-                new_delta = delta_e * scale
+                new_delta = step.delta_e * scale
                 state.out_e += new_delta
                 emitted_e = (
                     new_delta if state.extrusion_mode is ExtrusionMode.RELATIVE else state.out_e
@@ -464,7 +396,7 @@ def rewrite_stream(
 
                 if scale != 1.0 or (
                     state.extrusion_mode is ExtrusionMode.ABSOLUTE
-                    and abs(state.out_e - e_val) > 1e-6
+                    and abs(state.out_e - step.e_val) > 1e-6
                 ):
                     new_code = _replace_param_token(new_code, "E", f"{_norm_zero(emitted_e):.5f}")
                     modified = True
