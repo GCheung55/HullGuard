@@ -154,21 +154,7 @@ def analyze_stream_with_header(
         cmd = parsed.command
         params = parsed.params
 
-        if machine.apply_modal_or_reset(cmd, params):
-            continue
-
-        if cmd == "M200":
-            if params.get("D", 0.0) > 0.0:
-                if current_layer is None:
-                    deferred_m200_reason = _M200_SKIP_REASON
-                else:
-                    return StreamAnalysis(
-                        stats=[],
-                        skip_reason=_M200_SKIP_REASON,
-                        has_sentinel=has_sentinel,
-                        line_ending=line_ending or "\n",
-                    )
-        elif cmd in MOTION_COMMANDS:
+        if cmd in MOTION_COMMANDS:
             step = machine.apply_motion(cmd, params)
 
             if current_layer is not None and step.is_extruding_xy and not state.in_wipe:
@@ -185,6 +171,21 @@ def analyze_stream_with_header(
                     current_layer.internal_bridge_e += step.delta_e
                 if ctype == _TOP_SURFACE_TYPE:
                     current_layer.top_surface_e += step.delta_e
+            continue
+
+        if machine.apply_modal_or_reset(cmd, params):
+            continue
+
+        if cmd == "M200" and params.get("D", 0.0) > 0.0:
+            if current_layer is None:
+                deferred_m200_reason = _M200_SKIP_REASON
+            else:
+                return StreamAnalysis(
+                    stats=[],
+                    skip_reason=_M200_SKIP_REASON,
+                    has_sentinel=has_sentinel,
+                    line_ending=line_ending or "\n",
+                )
 
     if deferred_m200_reason is not None:
         return StreamAnalysis(
