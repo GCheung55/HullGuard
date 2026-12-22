@@ -185,3 +185,20 @@ html[data-orca-theme="dark"] {
   --hg-default-badge-border: #15803d;
   --hg-default-badge-fg: #f0fdf4;
 }
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    box-shadow: none;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+}
