@@ -648,7 +648,8 @@ class TestUnflaggedFastPath:
             "G1 X20 Y10 E10.0\n",  # out_e = 9.0, in_e = 10.0 (offset = -1.0)
             ";LAYER_CHANGE\n",  # layer 1 (unflagged, < max_flagged_layer)
             ";TYPE:Sparse infill\n",
-            "G1 X30 Y10 E15.0\n",  # offset active -> shifted to E14.00000
+            "G1 X30 Y10 E15.0\n",  # offset active -> fast-path shifted to E14.00000 (not parsed)
+            "G1 X32 Y10 E16.0\n",  # offset active -> shifted to E15.00000 (lazily flushed at G92)
             "G92 E0\n",  # clears offset -> fast path re-enabled
             "G1 X35 Y10 E2.0\n",  # fast path (skipped)
             "G1 X40 Y10 E5.0\n",  # fast path (lazily resolved at L2 entry)
@@ -657,7 +658,8 @@ class TestUnflaggedFastPath:
             "G1 X50 Y10 E15.0\n",  # delta=10 * 0.9 = 9 -> out_e=14.00000 (offset = -1.0)
             ";LAYER_CHANGE\n",  # layer 3 (unflagged, > max_flagged_layer)
             ";TYPE:Outer wall\n",
-            "G1 X60 Y10 E20.0\n",  # offset active -> shifted to E19.00000
+            "G1 X60 Y10 E20.0\n",  # offset active -> fast-path shifted to E19.00000 (not parsed)
+            "G1 X62 Y10 E22.0\n",  # offset active -> shifted to E21.00000 (lazily flushed at G92)
             "G92 E0\n",  # clears offset -> enters tail passthrough
             "G1 X70 Y10 E4.0\n",  # tail passthrough (never parsed)
         ]
@@ -668,15 +670,17 @@ class TestUnflaggedFastPath:
         assert counters.g92_resyncs_emitted == 0
         assert "G1 X20 Y10 E9.00000\n" in out
         assert "G1 X30 Y10 E14.00000\n" in out
+        assert "G1 X32 Y10 E15.00000\n" in out
         assert "G1 X35 Y10 E2.0\n" in out
         assert "G1 X40 Y10 E5.0\n" in out
         assert "G1 X50 Y10 E14.00000\n" in out
         assert "G1 X60 Y10 E19.00000\n" in out
+        assert "G1 X62 Y10 E21.00000\n" in out
         assert "G1 X70 Y10 E4.0\n" in out
 
-        # Offset-active moves were parsed; interior fast-path and tail moves were not
-        assert "G1 X30 Y10 E15.0\n" in parsed_lines
-        assert "G1 X60 Y10 E20.0\n" in parsed_lines
+        # Interior offset-active, zero-offset fast-path, and tail moves all skip parse_line
+        assert "G1 X30 Y10 E15.0\n" not in parsed_lines
+        assert "G1 X60 Y10 E20.0\n" not in parsed_lines
         assert "G1 X35 Y10 E2.0\n" not in parsed_lines
         assert "G1 X70 Y10 E4.0\n" not in parsed_lines
 
@@ -882,6 +886,211 @@ class TestUnflaggedFastPath:
         assert state.cur_y == 6.0
         assert state.in_e == 7.0
         assert state.out_e == 7.0
+
+    def test_offset_active_fast_path_formatting_comments_checksums_and_separators(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E10.0\n",  # out_e = 9.0, in_e = 10.0 -> e_offset = -1.0
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, offset = -1.0)
+            ";TYPE:Outer wall\n",
+            "G0 X25 Y10 ; travel with E99.9 in comment\n",  # no E in code -> unchanged
+            "G1 X30 Y10 E12.0 ; keep E99.9 comment\n",  # inline comment with E
+            "G1 X35 Y10 E14.5*42 ; with checksum\n",  # checksum + comment
+            "G1\tX40\t\te16.5\tF3000\n",  # tabs + lowercase e
+            "G1  X45   E+18.25   F3000\n",  # multi-space + explicit plus
+            "  G1 X50 Y10 e20.0*99\r\n",  # leading spaces + lowercase e + checksum + CRLF
+            "G1 X55 Y10 E1.0\n",  # 1.0 + (-1.0) -> 0.00000 (never -0.00000)
+            "G1 X60 Y10 E22.0",  # no trailing newline
+        ]
+        out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+
+        assert "G0 X25 Y10 ; travel with E99.9 in comment\n" in out
+        assert "G1 X30 Y10 E11.00000 ; keep E99.9 comment\n" in out
+        assert "G1 X35 Y10 E13.50000*42 ; with checksum\n" in out
+        assert "G1\tX40\t\tE15.50000\tF3000\n" in out
+        assert "G1  X45   E17.25000   F3000\n" in out
+        assert "  G1 X50 Y10 E19.00000*99\r\n" in out
+        assert "G1 X55 Y10 E0.00000\n" in out
+        assert "G1 X60 Y10 E21.00000" in out
+        assert all("-0.00000" not in ln for ln in out)
+
+        # None of these canonical unflagged lines needed parse_line
+        for fast_line in lines[8:]:
+            assert fast_line not in parsed_lines
+
+    def test_offset_active_fast_path_non_canonical_fallbacks_and_mode_switches(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G90\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E10.0\n",  # out_e = 9.0, in_e = 10.0 (offset = -1.0)
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, offset = -1.0)
+            ";TYPE:Outer wall\n",
+            "G1 X25 Y10 E12.0\n",  # fast path -> E11.00000 (not parsed)
+            "N10 G1 X30 Y10 E14.0\n",  # N line-numbered -> fallback -> E13.00000
+            "g1 X32 Y10 E15.0\n",  # lowercase g -> fallback -> E14.00000
+            "G01 X34 Y10 E16.0\n",  # zero-padded G01 -> fallback -> E15.00000
+            "G1 X36 Y10 E17.0 E18.0\n",  # duplicate E -> fallback -> E17.00000 (last wins: 18-1=17)
+            "G91\n",  # relative XYZ -> fast path disabled
+            "G1 X2 Y0 E20.0\n",  # slow path -> E19.00000
+            "G90\n",  # back to absolute XYZ -> fast path active again
+            "G1 X40 Y10 E22.0\n",  # fast path -> E21.00000
+            "M83\n",  # switch to relative E -> no shifting
+            "G1 X45 Y10 E2.5\n",  # M83 unflagged interior -> unchanged (not parsed)
+            "G1 X46 Y10 E1.0\n",  # M83 unflagged trailing -> lazily flushed at M82
+            "M82\n",  # back to absolute E (offset still -1.0)
+            "G1 X50 Y10 E25.0\n",  # fast path -> E24.00000
+            "G92 E0\n",  # clears offset
+            "G1 X55 Y10 E3.0\n",  # zero offset -> unchanged
+        ]
+        out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+
+        assert "G1 X25 Y10 E11.00000\n" in out
+        assert "N10 G1 X30 Y10 E13.00000\n" in out
+        assert "g1 X32 Y10 E14.00000\n" in out
+        assert "G01 X34 Y10 E15.00000\n" in out
+        assert "G1 X36 Y10 E17.00000 E18.0\n" in out
+        assert "G1 X2 Y0 E19.00000\n" in out
+        assert "G1 X40 Y10 E21.00000\n" in out
+        assert "G1 X45 Y10 E2.5\n" in out
+        assert "G1 X50 Y10 E24.00000\n" in out
+        assert "G1 X55 Y10 E3.0\n" in out
+
+        assert "N10 G1 X30 Y10 E14.0\n" in parsed_lines
+        assert "g1 X32 Y10 E15.0\n" in parsed_lines
+        assert "G01 X34 Y10 E16.0\n" in parsed_lines
+        assert "G1 X36 Y10 E17.0 E18.0\n" in parsed_lines
+        assert "G1 X45 Y10 E2.5\n" not in parsed_lines
+
+    def test_offset_active_fast_path_lazy_xye_carryover_into_flagged_layer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (flagged)
+            ";TYPE:Internal solid infill\n",
+            "G1 X10.0 Y10.0 F3000\n",
+            "G1 X20.0 Y10.0 E10.0\n",  # out_e = 9.0, in_e = 10.0 (offset = -1.0)
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, offset = -1.0)
+            ";TYPE:Outer wall\n",
+            "G1 X25.0 Y15.0 E12.0\n",  # interior fast-path move (never parsed)
+            "G1 X30.0 E15.0\n",  # updates last_x_line and last_e_line -> E14.00000
+            "G1 Y25.0 ; travel only\n",  # updates last_y_line, keeps last_e_line -> unchanged
+            ";LAYER_CHANGE\n",  # layer 2 (flagged) -> flushes X=30, Y=25, in_e=15, out_e=14
+            ";TYPE:Internal solid infill\n",
+            "G1 X30.0 Y25.0 E17.0\n",  # repeated XY (30, 25) -> NOT scaled, out_e = 14 + 2 = 16
+            "G1 X40.0 Y25.0 E27.0\n",  # delta_e = 10 * 0.9 = 9 -> out_e = 16 + 9 = 25.00000
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {0: 0.90, 2: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert counters.moves_flow_scaled == 2
+        assert "G1 X25.0 Y15.0 E11.00000\n" in out
+        assert "G1 X30.0 E14.00000\n" in out
+        assert "G1 Y25.0 ; travel only\n" in out
+        assert "G1 X30.0 Y25.0 E16.00000\n" in out
+        assert "G1 X40.0 Y25.0 E25.00000\n" in out
+        assert "G1 X25.0 Y15.0 E12.0\n" not in parsed_lines
+
+    @pytest.mark.parametrize(
+        "bad_line",
+        [
+            "G1 X30 Y10 Efoo\n",
+            "G1 X30 Y10 E\n",
+            "G1 X30 Y10 Einf\n",
+            "G1 X30 Y10 Enan\n",
+            "G1 X30 Y10 E15.0*abc\n",
+            "G1 X30 Y10 E15.0*42 F3000\n",
+            "G1 X30 Y10 Ebad*42\n",
+        ],
+    )
+    def test_offset_active_fast_path_malformed_e_raises_value_error(self, bad_line: str) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E10.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            bad_line,
+        ]
+        with pytest.raises(ValueError):
+            list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+
+    def test_shift_e_token_fast_direct_edge_cases(self) -> None:
+        from hullguard.rewriter import _shift_e_token_fast
+
+        # No E token at all
+        assert _shift_e_token_fast("G1 X10 Y20 F3000\n", "G1 X10 Y20 F3000\n", -1.0) is None
+        # Duplicate uppercase E / mixed case / tab separators
+        assert _shift_e_token_fast("G1 X10 E1.0 E2.0\n", "G1 X10 E1.0 E2.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1 X10 E1.0 e2.0\n", "G1 X10 E1.0 e2.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1 X10 E1.0\tE2.0\n", "G1 X10 E1.0\tE2.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1 X10 e1.0 e2.0\n", "G1 X10 e1.0 e2.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1\tX10\tE1.0 e2.0\n", "G1\tX10\tE1.0 e2.0\n", -1.0) is None
+        # Tab-separated uppercase E without space-E
+        assert (
+            _shift_e_token_fast("G1\tX10\tE5.0\n", "G1\tX10\tE5.0\n", -1.0) == "G1\tX10\tE4.00000\n"
+        )
+        # Bare G1 with tab E and inline comment
+        assert _shift_e_token_fast("G1\tE5.0\t; c\n", "G1\tE5.0\t", -1.0) == "G1\tE4.00000\t; c\n"
+        # Positive offset and exact zero normalization
+        assert (
+            _shift_e_token_fast("G1 X10 E1.0\n", "G1 X10 E1.0\n", -1.0 - 1e-11)
+            == "G1 X10 E0.00000\n"
+        )
+        assert _shift_e_token_fast("G1 X10 E1.0\n", "G1 X10 E1.0\n", 2.5) == "G1 X10 E3.50000\n"
 
 
 class TestPass1Pass2Equivalence:

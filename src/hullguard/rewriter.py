@@ -27,6 +27,7 @@ _E_PARAM_RE: re.Pattern[str] = re.compile(
 )
 _PARAM_RE_CACHE: dict[str, re.Pattern[str]] = {"E": _E_PARAM_RE}
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
+_INF = math.inf
 
 
 def _norm_zero(val: float) -> float:
@@ -134,6 +135,77 @@ def _replace_param_token(code: str, letter: str, formatted_val: str) -> str:
     return code
 
 
+def _shift_e_token_fast(
+    raw_line: str,
+    code_part: str,
+    e_offset: float,
+    space_e_pos: int | None = None,
+) -> str | None:
+    """Shift a single canonical E token in ``code_part`` (prefix of ``raw_line``) by ``e_offset``.
+
+    Returns the rewritten line when a single finite E parameter token is found and shifted,
+    or ``None`` when the line has missing, duplicate, malformed, or non-finite E parameters
+    and should fall back to ``parse_line``.
+    """
+    pos = code_part.find(" E") if space_e_pos is None else space_e_pos
+    has_tab = "\t" in code_part
+    if pos >= 0:
+        if (
+            code_part.find(" E", pos + 2) >= 0
+            or " e" in code_part
+            or (has_tab and ("\tE" in code_part or "\te" in code_part))
+        ):
+            return None
+        e_start = pos + 1
+    else:
+        e_start = -1
+        for sep in (" e", "\tE", "\te"):
+            p = code_part.find(sep)
+            if p >= 0:
+                if e_start >= 0 or code_part.find(sep, p + 2) >= 0:
+                    return None
+                e_start = p + 1
+        if e_start < 0:
+            return None
+
+    val_start = e_start + 1
+    end = code_part.find(" ", val_start)
+    if end < 0:
+        end = len(code_part)
+        if end > val_start and raw_line[end - 1] == "\n":
+            end -= 1
+            if end > val_start and raw_line[end - 1] == "\r":
+                end -= 1
+
+    tok = raw_line[val_start:end]
+    if has_tab and "\t" in tok:
+        end = val_start + tok.find("\t")
+        tok = raw_line[val_start:end]
+
+    try:
+        e_val = float(tok)
+    except ValueError:
+        star_pos = tok.find("*")
+        if star_pos < 0:
+            return None
+        end = val_start + star_pos
+        checksum_part = code_part[end + 1 :].rstrip(" \t\r\n")
+        if not (checksum_part and checksum_part.isascii() and checksum_part.isdigit()):
+            return None
+        try:
+            e_val = float(raw_line[val_start:end])
+        except ValueError:
+            return None
+
+    if not (-_INF < e_val < _INF):
+        return None
+
+    shifted = e_val + e_offset
+    if -1e-9 < shifted < 1e-9:
+        shifted = 0.0
+    return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[end:]}"
+
+
 def _should_flush_local_g92(
     parsed: ParsedLine,
     state: RewriteState,
@@ -195,6 +267,7 @@ def rewrite_stream(
 
     line_iter = iter(lines)
     is_first_line = True
+    abs_mode = ExtrusionMode.ABSOLUTE
 
     for raw_line in line_iter:
         if is_first_line:
@@ -207,33 +280,37 @@ def rewrite_stream(
                 in_thumbnail = False
             yield raw_line
             continue
-        if (
-            raw_line
-            and (raw_line[0] == ";" or raw_line[0].isspace())
-            and is_thumbnail_start_line(raw_line)
-        ):
-            in_thumbnail = True
-            yield raw_line
-            continue
+        if raw_line:
+            first_ch = raw_line[0]
+            if (
+                first_ch != "G"
+                and (first_ch == ";" or first_ch.isspace())
+                and is_thumbnail_start_line(raw_line)
+            ):
+                in_thumbnail = True
+                yield raw_line
+                continue
+        else:
+            first_ch = ""
 
         if (
             layer_idx >= 0
             and current_layer_mult is None
             and not state.needs_m82_resync
             and not state.xyz_relative
-            and (
-                state.extrusion_mode is ExtrusionMode.RELATIVE
-                or abs(state.out_e - state.in_e) <= 1e-6
-            )
         ):
             if not raw_line:
                 yield raw_line
                 continue
-            stripped = raw_line.lstrip() if raw_line[0].isspace() else raw_line
-            if not stripped:
-                yield raw_line
-                continue
-            c0 = stripped[0]
+            if first_ch == "G":
+                stripped = raw_line
+                c0 = "G"
+            else:
+                stripped = raw_line.lstrip() if first_ch.isspace() else raw_line
+                if not stripped:
+                    yield raw_line
+                    continue
+                c0 = stripped[0]
             if c0 == ";":
                 if _is_layer_change_comment(stripped):
                     layer_idx += 1
@@ -261,39 +338,52 @@ def rewrite_stream(
                 yield raw_line
                 continue
 
-            if (
-                c0 == "G"
-                and len(stripped) >= 2
-                and stripped[1] in ("0", "1", "2", "3")
-                and (len(stripped) == 2 or stripped[2] in (" ", "\t", "\r", "\n", ";"))
-            ):
-                semi = stripped.find(";")
-                code_part = stripped[:semi] if semi >= 0 else stripped
-                if "X" in code_part or "x" in code_part:
-                    last_x_line = raw_line
-                if "Y" in code_part or "y" in code_part:
-                    last_y_line = raw_line
-                if state.extrusion_mode is ExtrusionMode.ABSOLUTE and (
-                    " E" in code_part
-                    or " e" in code_part
-                    or "\tE" in code_part
-                    or "\te" in code_part
-                ):
-                    last_e_line = raw_line
-                yield raw_line
-                continue
-
-            needs_parse = (
-                c0 in ("N", "n")
-                or (c0 in ("M", "m") and len(stripped) >= 2 and stripped[1] in ("8", "0"))
+            if c0 == "G" and (
+                stripped[:3] in ("G1 ", "G0 ", "G2 ", "G3 ")
                 or (
-                    c0 in ("G", "g")
-                    and (c0 == "g" or (len(stripped) >= 2 and stripped[1] in ("9", "0")))
+                    len(stripped) >= 2
+                    and stripped[1] in ("0", "1", "2", "3")
+                    and (len(stripped) == 2 or stripped[2] in ("\t", "\r", "\n", ";"))
                 )
-            )
-            if not needs_parse:
-                yield raw_line
-                continue
+            ):
+                code_part = raw_line[: raw_line.find(";")] if ";" in raw_line else raw_line
+                out_line: str | None = raw_line
+                has_e = False
+                if state.extrusion_mode is abs_mode:
+                    space_e_pos = code_part.find(" E")
+                    has_e = (
+                        space_e_pos >= 0
+                        or " e" in code_part
+                        or "\tE" in code_part
+                        or "\te" in code_part
+                    )
+                    if has_e:
+                        e_offset = state.out_e - state.in_e
+                        if e_offset > 1e-6 or e_offset < -1e-6:
+                            out_line = _shift_e_token_fast(
+                                raw_line, code_part, e_offset, space_e_pos
+                            )
+                if out_line is not None:
+                    if "X" in code_part or "x" in code_part:
+                        last_x_line = raw_line
+                    if "Y" in code_part or "y" in code_part:
+                        last_y_line = raw_line
+                    if has_e:
+                        last_e_line = raw_line
+                    yield out_line
+                    continue
+            else:
+                needs_parse = (
+                    c0 in ("N", "n")
+                    or (c0 in ("M", "m") and len(stripped) >= 2 and stripped[1] in ("8", "0"))
+                    or (
+                        c0 in ("G", "g")
+                        and (c0 == "g" or (len(stripped) >= 2 and stripped[1] in ("9", "0")))
+                    )
+                )
+                if not needs_parse:
+                    yield raw_line
+                    continue
 
             _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line)
             last_x_line = None
