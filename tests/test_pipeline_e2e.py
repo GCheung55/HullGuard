@@ -6,8 +6,11 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import tracemalloc
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -172,6 +175,72 @@ class TestProcessGcodeFileE2E:
         raw = crlf_file.read_bytes()
         assert b"\r\n" in raw
         assert b"\n" not in raw.replace(b"\r\n", b"")
+
+    def test_pass2_writes_via_underlying_file_writelines(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "benchy_klipper.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+
+        counts = {
+            "wrapper_write": 0,
+            "wrapper_writelines": 0,
+            "file_write": 0,
+            "file_writelines": 0,
+        }
+        orig_ntf = tempfile.NamedTemporaryFile
+
+        class _SpyUnderlyingFile:
+            def __init__(self, real_file: Any) -> None:
+                self._real_file = real_file
+
+            def write(self, data: str) -> int:
+                counts["file_write"] += 1
+                return int(self._real_file.write(data))
+
+            def writelines(self, lines: Iterable[str]) -> None:
+                counts["file_writelines"] += 1
+                self._real_file.writelines(lines)
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._real_file, name)
+
+        class _SpyNamedTemporaryFile:
+            def __init__(self, real_ntf: Any) -> None:
+                self._real_ntf = real_ntf
+                self.name = real_ntf.name
+                self.file = _SpyUnderlyingFile(real_ntf.file)
+
+            def write(self, data: str) -> int:
+                counts["wrapper_write"] += 1
+                return int(self._real_ntf.write(data))
+
+            def writelines(self, lines: Iterable[str]) -> None:
+                counts["wrapper_writelines"] += 1
+                self._real_ntf.writelines(lines)
+
+            def __enter__(self) -> _SpyNamedTemporaryFile:
+                self._real_ntf.__enter__()
+                return self
+
+            def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+                return self._real_ntf.__exit__(exc_type, exc, tb)
+
+        def _spy_ntf(*args: Any, **kwargs: Any) -> _SpyNamedTemporaryFile:
+            return _SpyNamedTemporaryFile(orig_ntf(*args, **kwargs))
+
+        monkeypatch.setattr(tempfile, "NamedTemporaryFile", _spy_ntf)
+
+        res = process_gcode_file(target, HullGuardConfig())
+        assert res.status is PipelineStatus.APPLIED
+        assert res.layers_flagged == (4, 5)
+        assert res.moves_flow_scaled == 4
+        assert counts == {
+            "wrapper_write": 0,
+            "wrapper_writelines": 0,
+            "file_write": 0,
+            "file_writelines": 1,
+        }
 
 
 class TestCli:
