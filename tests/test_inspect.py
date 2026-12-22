@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import shutil
+import struct
 import zipfile
 from pathlib import Path
 
 import pytest
 
+import hullguard.inspector as inspector_module
 from hullguard import (
     HullGuardConfig,
     InspectionReport,
@@ -104,6 +107,94 @@ class TestRead3mfSettings:
         extracted4, warning4 = read_3mf_settings(bad_zip_3mf)
         assert extracted4 == {}
         assert warning4 is not None and "Invalid" in warning4
+
+    def test_rejects_oversized_deflated_settings_entry(self, tmp_path: Path) -> None:
+        oversized_3mf = tmp_path / "oversized.3mf"
+        payload = b'{"gcode_flavor":"Klipper"' + (b" " * (25 * 1024 * 1024)) + b"}"
+        with zipfile.ZipFile(
+            oversized_3mf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+        ) as zf:
+            zf.writestr("Metadata/project_settings.config", payload)
+
+        extracted, warning = read_3mf_settings(oversized_3mf)
+        assert extracted == {}
+        assert warning is not None
+        assert "exceeds maximum allowed size" in warning
+
+    def test_rejects_forged_zipinfo_file_size(self, tmp_path: Path) -> None:
+        forged_3mf = tmp_path / "forged_size.3mf"
+        payload = b'{"gcode_flavor":"Klipper"' + (b" " * (11 * 1024 * 1024)) + b"}"
+        with zipfile.ZipFile(
+            forged_3mf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+        ) as zf:
+            zf.writestr("Metadata/project_settings.config", payload)
+
+        # Patch uncompressed size in both local file header and central directory header
+        # to a small value so ZipInfo.file_size bypasses the metadata pre-check.
+        raw_zip = bytearray(forged_3mf.read_bytes())
+        actual_size_bytes = struct.pack("<I", len(payload))
+        forged_size_bytes = struct.pack("<I", 16)
+        lfh_pos = raw_zip.find(b"PK\x03\x04")
+        cdh_pos = raw_zip.find(b"PK\x01\x02")
+        assert lfh_pos != -1 and cdh_pos != -1
+        assert raw_zip[lfh_pos + 22 : lfh_pos + 26] == actual_size_bytes
+        assert raw_zip[cdh_pos + 24 : cdh_pos + 28] == actual_size_bytes
+        raw_zip[lfh_pos + 22 : lfh_pos + 26] = forged_size_bytes
+        raw_zip[cdh_pos + 24 : cdh_pos + 28] = forged_size_bytes
+        forged_3mf.write_bytes(bytes(raw_zip))
+
+        with zipfile.ZipFile(forged_3mf, "r") as zf:
+            assert zf.getinfo("Metadata/project_settings.config").file_size == 16
+
+        extracted, warning = read_3mf_settings(forged_3mf)
+        assert extracted == {}
+        assert warning is not None
+        assert "exceeds maximum allowed size" in warning or "Invalid or corrupted" in warning
+
+    def test_rejects_oversized_stream_when_zipinfo_file_size_underreports(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        small_3mf = tmp_path / "underreported.3mf"
+        _write_synthetic_3mf(small_3mf, settings={"gcode_flavor": "Klipper"})
+
+        limit = 64
+        monkeypatch.setattr(inspector_module, "_MAX_3MF_SETTINGS_BYTES", limit)
+        monkeypatch.setattr(
+            zipfile.ZipFile,
+            "open",
+            lambda self, name, mode="r", pwd=None, *, force_zip64=False: io.BytesIO(
+                b'{"gcode_flavor":"Klipper"' + (b" " * (limit * 2)) + b"}"
+            ),
+        )
+
+        extracted, warning = read_3mf_settings(small_3mf)
+        assert extracted == {}
+        assert warning is not None
+        assert "exceeds maximum allowed size" in warning
+
+    def test_exact_size_limit_boundary(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        base = b'{"gcode_flavor":"Klipper"}'
+        limit = len(base) + 16
+        monkeypatch.setattr(inspector_module, "_MAX_3MF_SETTINGS_BYTES", limit)
+
+        exact_payload = b'{"gcode_flavor":"Klipper"' + (b" " * 16) + b"}"
+        assert len(exact_payload) == limit
+        exact_3mf = tmp_path / "exact.3mf"
+        _write_synthetic_3mf(exact_3mf, raw_config=exact_payload)
+        extracted, warning = read_3mf_settings(exact_3mf)
+        assert warning is None
+        assert extracted == {"gcode_flavor": "Klipper"}
+
+        over_payload = b'{"gcode_flavor":"Klipper"' + (b" " * 17) + b"}"
+        assert len(over_payload) == limit + 1
+        over_3mf = tmp_path / "over.3mf"
+        _write_synthetic_3mf(over_3mf, raw_config=over_payload)
+        extracted_over, warning_over = read_3mf_settings(over_3mf)
+        assert extracted_over == {}
+        assert warning_over is not None
+        assert "exceeds maximum allowed size" in warning_over
 
 
 class TestInspectGcodeFile:
@@ -375,6 +466,44 @@ class TestCliInspect:
             "klipper\x1b[31mINJECTED_MARKER\x1b[0m"
         )
         assert payload["project_settings"]["sparse_infill_pattern"] == "gyroid\rSPOOFED_LINE"
+
+    def test_cli_inspect_rejects_oversized_3mf(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        oversized_3mf = tmp_path / "oversized.3mf"
+        payload = b'{"gcode_flavor":"Klipper"' + (b" " * (25 * 1024 * 1024)) + b"}"
+        with zipfile.ZipFile(
+            oversized_3mf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+        ) as zf:
+            zf.writestr("Metadata/project_settings.config", payload)
+
+        rc_json = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(oversized_3mf),
+                "--json",
+            ]
+        )
+        assert rc_json == 0
+        report = json.loads(capsys.readouterr().out)
+        assert report["project_settings"] == {}
+        assert report["project_settings_warning"] is not None
+        assert "exceeds maximum allowed size" in report["project_settings_warning"]
+
+        rc_text = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(oversized_3mf),
+            ]
+        )
+        assert rc_text == 0
+        text_out = capsys.readouterr().out
+        assert ".3mf warning:" in text_out
+        assert "exceeds maximum allowed size" in text_out
 
 
 class TestInspectSinglePassPreflight:
