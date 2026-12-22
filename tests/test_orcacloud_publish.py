@@ -75,7 +75,6 @@ def test_workflows_use_shared_setup_python_env_action() -> None:
         'default: "3.12"',
         "sync-args:",
         'default: "--group dev"',
-        "uses: astral-sh/setup-uv@v10.4.2",
         "enable-cache: true",
         "uv python install",
         "uv sync",
@@ -83,6 +82,10 @@ def test_workflows_use_shared_setup_python_env_action() -> None:
         assert required_fragment in action, (
             f"Missing {required_fragment!r} in .github/actions/setup-python-env/action.yml"
         )
+    assert re.search(r"(?m)^\s+uses:\s+astral-sh/setup-uv@[0-9a-f]{40}\s+#\s+v\S+\s*$", action), (
+        "setup-python-env/action.yml must pin astral-sh/setup-uv to a 40-char commit SHA "
+        "with an inline version comment"
+    )
 
     run_count = len(re.findall(r"(?m)^\s+run:", action))
     bash_shell_count = len(re.findall(r"(?m)^\s+shell:\s+bash\s*$", action))
@@ -97,3 +100,38 @@ def test_workflows_use_shared_setup_python_env_action() -> None:
     assert "astral-sh/setup-uv" not in release_workflow
     assert ci_workflow.count("uses: ./.github/actions/setup-python-env") == 3
     assert release_workflow.count("uses: ./.github/actions/setup-python-env") == 1
+
+
+def test_github_actions_are_sha_pinned_and_workflows_scope_permissions() -> None:
+    github_dir = REPO_ROOT / ".github"
+    workflow_files = sorted((github_dir / "workflows").glob("*.yml"))
+    action_files = sorted((github_dir / "actions").glob("**/*.yml"))
+    assert workflow_files, "Expected at least one GitHub Actions workflow"
+
+    uses_pattern = re.compile(r"^\s*-?\s*uses:\s*(.+?)\s*$")
+    pinned_pattern = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}\s+#\s+v\S+$")
+
+    for path in [*workflow_files, *action_files]:
+        text = path.read_text(encoding="utf-8")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            match = uses_pattern.match(line)
+            if not match:
+                continue
+            target = match.group(1)
+            if target.startswith("./"):
+                continue
+            assert pinned_pattern.match(target), (
+                f"{path.relative_to(REPO_ROOT)}:{lineno} must pin external action to a 40-char "
+                f"commit SHA with an inline version comment, got {target!r}"
+            )
+
+    for workflow_path in workflow_files:
+        text = workflow_path.read_text(encoding="utf-8")
+        assert re.search(r"(?m)^\s*permissions:\s*$", text), (
+            f"{workflow_path.relative_to(REPO_ROOT)} must declare an explicit permissions block"
+        )
+
+    ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert re.search(r"(?m)^permissions:\n  contents: read\s*$", ci_text), (
+        "ci.yml must declare top-level permissions: contents: read"
+    )
