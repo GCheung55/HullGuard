@@ -47,8 +47,14 @@ Changelog = "https://github.com/GCheung55/HullGuard/blob/main/CHANGELOG.md"
 [tool.hatch.version]
 path = "src/hullguard/_version.py"
 
+[tool.hatch.build.hooks.custom]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/hullguard"]
+artifacts = ["src/hullguard/assets/config_ui.html"]
+
+[tool.hatch.build.targets.sdist]
+artifacts = ["src/hullguard/assets/config_ui.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

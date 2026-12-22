@@ -92,6 +92,36 @@ _ORCA_BRIDGE_INIT_SCRIPT_TEMPLATE = """
 """
 
 
+def _open_advanced(page: Any) -> None:
+    trigger = page.locator("#advanced-details-trigger")
+    trigger.click()
+    assert trigger.get_attribute("aria-expanded") == "true"
+    assert page.locator("#advanced-details").get_attribute("data-state") == "open"
+
+
+def _resolve_color_rgb(page: Any, css_color: str) -> tuple[int, int, int]:
+    """Resolve any CSS color (including `oklch(...)`) to `(r, g, b)` via 2D canvas."""
+    rgb: list[int] = page.evaluate(
+        """c => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 1;
+          canvas.height = 1;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = c;
+          ctx.fillRect(0, 0, 1, 1);
+          const d = ctx.getImageData(0, 0, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        }""",
+        css_color,
+    )
+    return (rgb[0], rgb[1], rgb[2])
+
+
+def _assert_rgb_close(actual: tuple[int, int, int], expected: tuple[int, int, int]) -> None:
+    for a, e in zip(actual, expected, strict=True):
+        assert abs(a - e) <= 2, f"Color {actual} not within ±2 of {expected}"
+
+
 def _mount_config_ui_with_orca_bridge(
     page: Any,
     tmp_path: Path,
@@ -126,8 +156,7 @@ def test_all_five_switches_toggle_aria_checked_and_computed_styles(page: Any) ->
     _disable_switch_transitions(page)
 
     # Expand Advanced Settings so all 5 switches are visible and clickable
-    page.locator("#advanced-details > summary").click()
-    assert page.locator("#advanced-details").evaluate("el => el.open") is True
+    _open_advanced(page)
 
     switch_ids = [
         "field-enabled",
@@ -183,25 +212,25 @@ def test_solid_flow_mult_bidirectional_slider_and_text_sync(page: Any) -> None:
     save_btn = page.locator("#btn-save")
 
     assert num_input.input_value() == "0.90"
-    assert slider.input_value() == "0.9"
+    assert float(slider.get_attribute("aria-valuenow")) == pytest.approx(0.9)
     assert flow_badge.inner_text() == "-10% flow"
 
     # Text -> slider sync (2-decimal value)
     num_input.fill("0.80")
-    assert slider.input_value() == "0.8"
+    assert float(slider.get_attribute("aria-valuenow")) == pytest.approx(0.8)
     assert flow_badge.inner_text() == "-20% flow"
     assert save_btn.is_enabled()
 
     # Preserve 3-decimal value unsnapped in text box while syncing slider
     num_input.fill("0.875")
     assert num_input.input_value() == "0.875"
-    assert slider.input_value() in ("0.87", "0.88")
+    assert float(slider.get_attribute("aria-valuenow")) == pytest.approx(0.875, abs=0.01)
     assert save_btn.is_enabled()
 
     # Out-of-range input preserves previous valid slider value, shows error, disables Save
-    prev_slider = slider.input_value()
+    prev_slider = float(slider.get_attribute("aria-valuenow"))
     num_input.fill("0.50")
-    assert slider.input_value() == prev_slider
+    assert float(slider.get_attribute("aria-valuenow")) == pytest.approx(prev_slider)
     assert err_el.is_visible()
     assert err_el.inner_text() == "Must be between 0.75 and 1.00."
     assert save_btn.is_disabled()
@@ -212,8 +241,11 @@ def test_solid_flow_mult_bidirectional_slider_and_text_sync(page: Any) -> None:
     assert err_el.is_visible()
     assert save_btn.is_disabled()
 
-    # Slider -> text sync
-    slider.fill("0.95")
+    # Slider -> text sync via keyboard (End -> 1.00, 5x ArrowLeft -> 0.95)
+    slider.focus()
+    slider.press("End")
+    for _ in range(5):
+        slider.press("ArrowLeft")
     assert num_input.input_value() == "0.95"
     assert flow_badge.inner_text() == "-5% flow"
     assert save_btn.is_enabled()
@@ -241,7 +273,7 @@ def test_cuj2_live_validation_int_nonempty_and_disjoint_overlap(page: Any) -> No
     assert save_btn.is_enabled()
 
     # Open Advanced -> Expert/Caution validation
-    page.locator("#advanced-details > summary").click()
+    _open_advanced(page)
     target_area = page.locator("#field-target_solid_types")
     excl_area = page.locator("#field-excluded_surface_types")
     adv_err_badge = page.locator("#badge-advanced-errors")
@@ -294,13 +326,16 @@ def test_cuj3_and_cuj5_legacy_migration_wrong_type_auto_expand_and_save(
 
     # Folded enabled=false and auto-expanded Advanced on loaded wrong-type field
     assert page.locator("#field-enabled").get_attribute("aria-checked") == "false"
-    assert page.locator("#advanced-details").evaluate("el => el.open") is True
+    assert page.locator("#advanced-details").get_attribute("data-state") == "open"
+    assert page.locator("#advanced-details-trigger").get_attribute("aria-expanded") == "true"
     assert page.locator("#badge-advanced-errors").inner_text() == "1 error"
     assert page.locator("#err-target_solid_types").is_visible()
     assert page.locator("#btn-save").is_disabled()
 
     # Fix loaded wrong type and click Save -> clean 13-key payload persisted
-    page.locator("#field-target_solid_types").fill("Internal solid infill")
+    target_area = page.locator("#field-target_solid_types")
+    target_area.fill("")
+    target_area.fill("Internal solid infill")
     assert page.locator("#btn-save").is_enabled()
     page.locator("#btn-save").click()
 
@@ -372,8 +407,9 @@ def test_cuj4_restore_undo_preset_override_readonly_and_live_theme(
         assert p2.locator("#btn-save").is_disabled()
         assert p2.locator("#btn-restore").is_disabled()
         assert p2.locator("#field-solid_flow_mult").is_disabled()
-        assert p2.locator("#slider-solid_flow_mult").is_disabled()
+        assert p2.locator("#slider-solid_flow_mult").get_attribute("data-disabled") is not None
         assert p2.locator("#field-enabled").is_disabled()
+        _open_advanced(p2)
         assert p2.locator("#field-m82_resync_mode").is_disabled()
         assert p2.locator("#field-target_solid_types").is_disabled()
     finally:
@@ -411,28 +447,39 @@ def test_preview_config_ui_script_output_in_chromium(page: Any, tmp_path: Path) 
 
 
 def test_m82_resync_select_custom_styling_and_interaction(page: Any, tmp_path: Path) -> None:
+    outbound_requests: list[str] = []
+    page.on(
+        "request",
+        lambda req: (
+            outbound_requests.append(req.url)
+            if req.url.startswith(("http://", "https://"))
+            else None
+        ),
+    )
+
     _mount_config_ui_with_orca_bridge(page, tmp_path, "ui_select.html")
     page.add_style_tag(content=".hg-select, .hg-select-chevron { transition: none !important; }")
 
-    page.locator("#advanced-details > summary").click()
-    assert page.locator("#advanced-details").evaluate("el => el.open") is True
+    _open_advanced(page)
 
-    wrap = page.locator(".hg-select-wrap")
-    sel = wrap.locator("#field-m82_resync_mode")
-    chevron = wrap.locator(".hg-select-chevron")
+    sel = page.locator("#field-m82_resync_mode")
+    chevron = sel.locator(".hg-select-chevron")
 
     sel.wait_for(state="visible")
     assert sel.is_visible()
+    assert sel.get_attribute("role") == "combobox"
     assert chevron.is_visible()
     assert chevron.evaluate("el => getComputedStyle(el).pointerEvents") == "none"
 
-    # Light theme flat shadcn styling (never native auto/menulist)
+    viewport = page.viewport_size
+    assert viewport is not None
+
+    # Light theme flat shadcn styling and visible #root-portaled listbox
     page.evaluate('() => window.__orcaTestHost.setTheme("light")')
     light_styles = sel.evaluate(
         """el => {
           const cs = getComputedStyle(el);
           return {
-            appearance: cs.appearance,
             backgroundColor: cs.backgroundColor,
             backgroundImage: cs.backgroundImage,
             borderTopStyle: cs.borderTopStyle,
@@ -441,8 +488,7 @@ def test_m82_resync_select_custom_styling_and_interaction(page: Any, tmp_path: P
           };
         }"""
     )
-    assert light_styles["appearance"] in ("none", "base-select")
-    assert light_styles["backgroundColor"] == "rgb(255, 255, 255)"
+    _assert_rgb_close(_resolve_color_rgb(page, light_styles["backgroundColor"]), (255, 255, 255))
     assert light_styles["backgroundImage"] == "none"
     assert light_styles["borderTopStyle"] == "solid"
     assert light_styles["borderTopWidth"] == "1px"
@@ -452,7 +498,16 @@ def test_m82_resync_select_custom_styling_and_interaction(page: Any, tmp_path: P
     assert light_styles["borderRadius"] == input_radius
     assert float(light_styles["borderRadius"].removesuffix("px")) > 0
 
-    # Dark theme flat shadcn styling
+    sel.click()
+    light_listbox = page.locator('#root [role="listbox"]')
+    light_listbox.wait_for(state="visible")
+    light_box = light_listbox.bounding_box()
+    assert light_box is not None
+    assert light_box["y"] >= 0 and light_box["y"] + light_box["height"] <= viewport["height"]
+    page.keyboard.press("Escape")
+    light_listbox.wait_for(state="hidden")
+
+    # Dark theme flat shadcn styling and visible #root-portaled listbox
     page.evaluate('() => window.__orcaTestHost.setTheme("dark")')
     dark_styles = sel.evaluate(
         """el => {
@@ -463,11 +518,18 @@ def test_m82_resync_select_custom_styling_and_interaction(page: Any, tmp_path: P
           };
         }"""
     )
-    assert dark_styles["backgroundColor"] == "rgb(28, 25, 23)"
-    assert dark_styles["color"] == "rgb(250, 250, 249)"
+    _assert_rgb_close(_resolve_color_rgb(page, dark_styles["backgroundColor"]), (28, 25, 23))
+    _assert_rgb_close(_resolve_color_rgb(page, dark_styles["color"]), (250, 250, 249))
+
+    sel.click()
+    dark_listbox = page.locator('#root [role="listbox"]')
+    dark_listbox.wait_for(state="visible")
+    dark_box = dark_listbox.bounding_box()
+    assert dark_box is not None
+    assert dark_box["y"] >= 0 and dark_box["y"] + dark_box["height"] <= viewport["height"]
 
     # Interactive selection, customized count, and save payload
-    sel.select_option("offset_propagate")
+    page.get_by_role("option", name="Propagate E offset").click()
     badge = page.locator("#badge-customized-count")
     assert badge.is_visible()
     assert badge.inner_text() == "1 customized"
@@ -480,7 +542,10 @@ def test_m82_resync_select_custom_styling_and_interaction(page: Any, tmp_path: P
     # Read-only disabling syncs select disabled state and dims custom chevron
     page.evaluate("() => window.__orcaTestHost.setReadOnly(true)")
     assert sel.is_disabled()
-    assert chevron.evaluate("el => getComputedStyle(el).opacity") == "0.45"
+    assert float(chevron.evaluate("el => getComputedStyle(el).opacity")) <= 0.5
+
+    # Zero outbound HTTP/HTTPS requests across load and interactions
+    assert outbound_requests == []
 
 
 def test_header_brand_icon_renders_in_light_and_dark_themes(page: Any, tmp_path: Path) -> None:
@@ -527,7 +592,7 @@ def test_default_value_badges_render_uniformly_in_light_and_dark_themes(
 ) -> None:
     ui_file = _mount_config_ui_with_orca_bridge(page, tmp_path, "ui_default_badges.html")
 
-    page.locator("#advanced-details > summary").click()
+    _open_advanced(page)
     page.locator('.hg-default-badge[data-default-for="min_solid_e_mm"]').wait_for(state="visible")
 
     defaults = HullGuardConfig().to_dict()
@@ -574,7 +639,7 @@ def test_default_value_badges_render_uniformly_in_light_and_dark_themes(
     try:
         dark_pg = dark_ctx.new_page()
         dark_pg.goto(ui_file.as_uri())
-        dark_pg.locator("#advanced-details > summary").click()
+        _open_advanced(dark_pg)
         dark_pg.locator('.hg-default-badge[data-default-for="min_solid_e_mm"]').wait_for(
             state="visible"
         )

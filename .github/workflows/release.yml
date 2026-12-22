@@ -31,10 +31,22 @@ jobs:
           print(f"Verified release tag {tag}")
           PY
 
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install UI dependencies
+        run: npm --prefix ui ci
+
       - name: Run test suite and CLI idempotency smoke test
         run: uv run --no-sync python scripts/dev.py test
 
       - name: Build wheel
+        env:
+          HULLGUARD_SKIP_UI_BUILD: "1"
         run: uv build --wheel
 
       - name: Verify built wheel installs cleanly without orca

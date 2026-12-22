@@ -528,3 +528,23 @@ def test_ensure_ui_built_skip_and_rebuild_conditions(
     app_tsx.unlink()
     assert dev.ensure_ui_built(tmp_path) is True
     assert len(build_calls) == 3
+
+
+def test_run_tests_calls_ensure_ui_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    (tmp_path / "src").mkdir(parents=True)
+    (tmp_path / "tests" / "fixtures").mkdir(parents=True)
+    (tmp_path / "tests" / "fixtures" / "benchy_klipper.gcode").write_text(
+        "; ok\n", encoding="utf-8"
+    )
+    _make_python_bin(tmp_path / ".venv")
+
+    ensured: list[Path] = []
+    monkeypatch.setattr(dev, "ensure_ui_built", lambda root: ensured.append(root) or False)
+    monkeypatch.setattr(
+        dev.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(args=cmd, returncode=0),
+    )
+    dev.run_tests(repo_root=tmp_path)
+    assert ensured == [tmp_path]
