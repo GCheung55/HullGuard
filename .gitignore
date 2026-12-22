@@ -15,3 +15,4 @@ build/
 ui/node_modules/
 ui/dist/
 ui/coverage/
+src/hullguard/assets/config_ui.html

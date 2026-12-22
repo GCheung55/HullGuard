@@ -534,6 +534,7 @@ def ensure_ui_built(repo_root: Path = REPO_ROOT) -> bool:
 
 def run_tests(*, repo_root: Path = REPO_ROOT, coverage: bool = False) -> None:
     """Run pytest and the CLI `--verify-idempotent` smoke test."""
+    ensure_ui_built(repo_root)
     py = resolve_python(repo_root)
     env = _src_pythonpath_env(repo_root)
     pytest_cmd = [str(py), "-m", "pytest"]

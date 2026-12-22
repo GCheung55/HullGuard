@@ -17,9 +17,15 @@ function emitLfConfigHtml(): Plugin {
         return;
       }
       const html = fs.readFileSync(srcPath, "utf8").replace(/\r\n/g, "\n");
-      // Temporary output location until Slice 5 cutover switches this to
-      // ../src/hullguard/assets/config_ui.html.
-      const outPath = path.join(distDir, "config_ui.html");
+      const outPath = path.resolve(
+        import.meta.dirname,
+        "..",
+        "src",
+        "hullguard",
+        "assets",
+        "config_ui.html",
+      );
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
       fs.writeFileSync(outPath, html, "utf8");
     },
   };

@@ -139,14 +139,58 @@ def test_render_config_ui_missing_placeholder_raises_runtime_error(
         render_config_ui(template_path=bad_template)
 
 
+_URL_ATTRS = frozenset({"src", "href", "action", "srcset", "formaction", "poster", "data"})
+_EXTERNAL_URL_RE = re.compile(r"(?i)(?:https?:)?//")
+_CSS_URL_RE = re.compile(r"(?i)url\(\s*['\"]?\s*(?:https?:)?//")
+_CSS_IMPORT_RE = re.compile(r"(?i)@import\s+(?:url\(\s*)?['\"]?\s*(?:https?:)?//")
+_MAX_HTML_BYTES = 524_288
+
+
+class _OfflineHygieneParser(html.parser.HTMLParser):
+    """Inspect HTML element attributes and `<style>` blocks while skipping `<script>` bodies."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._in_style = False
+        self.violations: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        lower_tag = tag.lower()
+        if lower_tag == "style":
+            self._in_style = True
+        for name, value in attrs:
+            if not value:
+                continue
+            lower_name = name.lower()
+            if lower_tag == "link" and lower_name == "href" and _EXTERNAL_URL_RE.search(value):
+                self.violations.append(f"<link href={value!r}>")
+            elif lower_name in _URL_ATTRS and _EXTERNAL_URL_RE.search(value):
+                self.violations.append(f"<{lower_tag} {lower_name}={value!r}>")
+            elif lower_name == "style" and (
+                _CSS_URL_RE.search(value) or _CSS_IMPORT_RE.search(value)
+            ):
+                self.violations.append(f"inline style={value!r}")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "style":
+            self._in_style = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_style and (_CSS_URL_RE.search(data) or _CSS_IMPORT_RE.search(data)):
+            self.violations.append("<style> block contains external url()/@import")
+
+
 def test_render_config_ui_is_offline_safe_and_host_themed() -> None:
     rendered = render_config_ui()
 
-    # Zero external URLs or protocol-relative asset links
-    assert "http://" not in rendered.lower()
-    assert "https://" not in rendered.lower()
-    assert not re.search(r'(?i)(?:src|href|action)\s*=\s*["\']\s*//', rendered)
-    assert not re.search(r'(?i)url\(\s*[\'"]?//', rendered)
+    # Uncompressed single-file HTML budget (512 KB, approved in Slice 3 / #71)
+    assert len(rendered.encode("utf-8")) < _MAX_HTML_BYTES
+
+    # Structural HTML/CSS URL scanning (skips <script> ReactDOM XML namespaces & error strings)
+    parser = _OfflineHygieneParser()
+    parser.feed(rendered)
+    parser.close()
+    assert parser.violations == []
 
     # Disallowed browser APIs in OrcaSlicer WebView sandbox
     assert "localStorage" not in rendered

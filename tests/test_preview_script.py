@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests._helpers import load_script_module
+from tests.test_config_ui import _OfflineHygieneParser
 
 
 def test_preview_opens_browser_by_default_and_respects_no_open(
@@ -26,8 +27,10 @@ def test_preview_opens_browser_by_default_and_respects_no_open(
     assert out_file.is_file()
     content = out_file.read_text(encoding="utf-8")
     assert "hullguard-schema" in content
-    assert "http://" not in content.lower()
-    assert "https://" not in content.lower()
+    parser = _OfflineHygieneParser()
+    parser.feed(content)
+    parser.close()
+    assert parser.violations == []
     assert capsys.readouterr().out.strip() == str(out_file)
     assert opened_urls == [out_file.resolve().as_uri()]
 

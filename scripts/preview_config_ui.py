@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
 import tempfile
@@ -16,7 +17,22 @@ _SRC_DIR = str(REPO_ROOT / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-from hullguard.config_ui import _escape_json_for_script, render_config_ui  # noqa: E402
+from hullguard.config_ui import (  # noqa: E402
+    _escape_json_for_script,
+    _read_bundled_template,
+    render_config_ui,
+)
+
+
+def _ensure_ui_built_via_dev_script() -> bool:
+    """Load `scripts/dev.py` directly (works even when `scripts/` is not on `sys.path`)."""
+    dev_script = REPO_ROOT / "scripts" / "dev.py"
+    spec = importlib.util.spec_from_file_location("hullguard_dev_helper", dev_script)
+    if spec is None or spec.loader is None:
+        return False
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return bool(mod.ensure_ui_built(REPO_ROOT))
 
 
 def load_preview_config(raw_arg: str) -> dict[str, Any]:
@@ -57,6 +73,8 @@ def build_preview_html(
     theme: str | None = None,
 ) -> str:
     """Render the config UI HTML with optional pre-seeded mock state and theme override."""
+    if _ensure_ui_built_via_dev_script():
+        _read_bundled_template.cache_clear()
     html = render_config_ui()
 
     if theme in ("light", "dark"):

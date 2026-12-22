@@ -14,6 +14,7 @@ import {
   validateAllFields,
 } from "@/lib/validation";
 import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useReducer, useRef } from "react";
+import { flushSync } from "react-dom";
 
 interface StatusOverride {
   text: string;
@@ -333,18 +334,26 @@ export function App() {
       }
     });
 
+    let isMountedEffect = true;
     let configDelivered = false;
     bridge.onConfig((cfgPayload) => {
+      const wasInitial = !configDelivered;
       configDelivered = true;
       const wasSaving = savingRef.current;
-      dispatch({
-        type: "LOAD_PAYLOAD",
-        schema,
-        fieldByName: schemaResult.fieldByName,
-        payload: cfgPayload,
-        hostContext: readHostContext(bridge),
-        preserveSavedStatus: wasSaving,
-      });
+      const apply = () =>
+        dispatch({
+          type: "LOAD_PAYLOAD",
+          schema,
+          fieldByName: schemaResult.fieldByName,
+          payload: cfgPayload,
+          hostContext: readHostContext(bridge),
+          preserveSavedStatus: wasSaving,
+        });
+      if (!isMountedEffect && !wasInitial) {
+        flushSync(apply);
+      } else {
+        apply();
+      }
     });
 
     if (!configDelivered) {
@@ -357,6 +366,7 @@ export function App() {
         preserveSavedStatus: false,
       });
     }
+    isMountedEffect = false;
   }, [schema, schemaResult.fieldByName]);
 
   const primaryFields = useMemo(

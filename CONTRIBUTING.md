@@ -91,7 +91,7 @@ python3 scripts/preview_config_ui.py --config '{"solid_flow_mult": 0.85, "propag
 2. **Zero runtime dependencies:**
    `[project].dependencies` in [`pyproject.toml`](pyproject.toml) must remain empty so the distributed `.whl` installs offline inside OrcaSlicer without external packages.
 3. **Zero external assets in the Config UI:**
-   [`src/hullguard/assets/config_ui.html`](src/hullguard/assets/config_ui.html) executes in an opaque-origin desktop WebView. Never introduce `http://`, `https://`, protocol-relative URLs, `localStorage`, `window.confirm()`, or unsafe `innerHTML` interpolation of config values.
+   `src/hullguard/assets/config_ui.html` (compiled from [`ui/`](ui/)) executes in an opaque-origin desktop WebView. Never introduce `http://`, `https://`, protocol-relative URLs, `localStorage`, `window.confirm()`, or unsafe `innerHTML` interpolation of config values.
 4. **Preserve G-code safety invariants:**
    Never touch extrusion before the first layer change or inside thumbnails, preserve line endings (`\n` vs `\r\n`), flush local `G92` resyncs before feature/layer/mode boundaries in `M82` `local_g92` mode, and keep output processing idempotent via `; HULLGUARD_APPLIED`.
 
