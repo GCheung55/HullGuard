@@ -344,4 +344,187 @@ def test_dev_parser_subcommands_and_flags() -> None:
     assert verify_args.write_sha256 is True
 
     assert parser.parse_args(["check-docs"]).command == "check-docs"
+    for ui_cmd in ("ui-install", "ui-dev", "ui-build", "ui-test", "ui-lint", "ui-check"):
+        assert parser.parse_args([ui_cmd]).command == ui_cmd
     assert dev.main(["install-orca"]) == 2
+
+
+def _seed_ui_workspace(
+    root: Path, *, with_node_modules: bool = True, with_html: bool = True
+) -> None:
+    ui_src = root / "ui" / "src"
+    ui_src.mkdir(parents=True, exist_ok=True)
+    (ui_src / "App.tsx").write_text("export const App = () => null;\n", encoding="utf-8")
+    (root / "ui" / "index.html").write_text("<html></html>\n", encoding="utf-8")
+    (root / "ui" / "vite.config.ts").write_text("export default {};\n", encoding="utf-8")
+    (root / "ui" / "tsconfig.json").write_text("{}\n", encoding="utf-8")
+    (root / "ui" / "package.json").write_text('{"name":"hullguard-ui"}\n', encoding="utf-8")
+    (root / "ui" / "package-lock.json").write_text("{}\n", encoding="utf-8")
+    if with_node_modules:
+        (root / "ui" / "node_modules").mkdir(parents=True, exist_ok=True)
+    if with_html:
+        html_path = root / "src" / "hullguard" / "assets" / "config_ui.html"
+        html_path.parent.mkdir(parents=True, exist_ok=True)
+        html_path.write_text("<html>built</html>\n", encoding="utf-8")
+
+
+def test_ui_commands_invoke_npm_and_write_build_stamp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    _seed_ui_workspace(tmp_path, with_node_modules=True, with_html=False)
+    monkeypatch.setattr(
+        dev.shutil, "which", lambda name: "/opt/node/npm" if name == "npm" else None
+    )
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, *, cwd=None, check=False, **kwargs):
+        assert cwd == tmp_path
+        assert check is True
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(args=cmd, returncode=0)
+
+    monkeypatch.setattr(dev.subprocess, "run", fake_run)
+    prefix = str(tmp_path / "ui")
+
+    dev.ui_install(repo_root=tmp_path)
+    assert calls[-1] == ["/opt/node/npm", "--prefix", prefix, "ci"]
+
+    dev.ui_dev(repo_root=tmp_path)
+    assert calls[-1] == ["/opt/node/npm", "--prefix", prefix, "run", "dev"]
+
+    dev.ui_build(repo_root=tmp_path)
+    assert calls[-1] == ["/opt/node/npm", "--prefix", prefix, "run", "build"]
+    stamp_path = tmp_path / "ui" / "dist" / ".build-input.sha256"
+    assert stamp_path.is_file()
+    assert stamp_path.read_text(encoding="utf-8").strip() == dev.compute_ui_input_hash(tmp_path)
+
+    dev.ui_test(repo_root=tmp_path)
+    assert calls[-1] == ["/opt/node/npm", "--prefix", prefix, "test"]
+
+    calls.clear()
+    dev.ui_lint(repo_root=tmp_path)
+    assert calls == [
+        ["/opt/node/npm", "--prefix", prefix, "run", "lint"],
+        ["/opt/node/npm", "--prefix", prefix, "run", "format:check"],
+        ["/opt/node/npm", "--prefix", prefix, "run", "typecheck"],
+    ]
+
+    calls.clear()
+    dev.ui_check(repo_root=tmp_path)
+    assert calls == [
+        ["/opt/node/npm", "--prefix", prefix, "run", "lint"],
+        ["/opt/node/npm", "--prefix", prefix, "run", "format:check"],
+        ["/opt/node/npm", "--prefix", prefix, "run", "typecheck"],
+        ["/opt/node/npm", "--prefix", prefix, "test"],
+        ["/opt/node/npm", "--prefix", prefix, "run", "build"],
+    ]
+
+
+def test_ui_commands_fail_when_npm_or_node_modules_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    _seed_ui_workspace(tmp_path, with_node_modules=False, with_html=False)
+    monkeypatch.setattr(
+        dev.shutil, "which", lambda name: "/opt/node/npm" if name == "npm" else None
+    )
+
+    with pytest.raises(FileNotFoundError, match=r"python scripts/dev\.py ui-install"):
+        dev.ui_build(repo_root=tmp_path)
+
+    monkeypatch.setattr(dev.shutil, "which", lambda name: None)
+    with pytest.raises(FileNotFoundError, match=r"Node\.js >=22"):
+        dev.ui_install(repo_root=tmp_path)
+
+    # CLI catches RuntimeError cleanly and returns exit code 1
+    monkeypatch.setattr(dev, "REPO_ROOT", tmp_path)
+
+    def boom(*, repo_root: Path = dev.REPO_ROOT) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(dev, "ui_build", boom)
+    assert dev.main(["ui-build"]) == 1
+
+
+def test_ui_cli_dispatches_all_subcommands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    monkeypatch.setattr(dev, "REPO_ROOT", tmp_path)
+    called: list[str] = []
+
+    for subcmd, fn_name in (
+        ("ui-install", "ui_install"),
+        ("ui-dev", "ui_dev"),
+        ("ui-build", "ui_build"),
+        ("ui-test", "ui_test"),
+        ("ui-lint", "ui_lint"),
+        ("ui-check", "ui_check"),
+    ):
+        monkeypatch.setattr(
+            dev,
+            fn_name,
+            lambda *, repo_root=dev.REPO_ROOT, _name=fn_name: called.append(f"{_name}:{repo_root}"),
+        )
+        assert dev.main([subcmd]) == 0
+
+    assert called == [
+        f"ui_install:{tmp_path}",
+        f"ui_dev:{tmp_path}",
+        f"ui_build:{tmp_path}",
+        f"ui_test:{tmp_path}",
+        f"ui_lint:{tmp_path}",
+        f"ui_check:{tmp_path}",
+    ]
+
+
+def test_ensure_ui_built_skip_and_rebuild_conditions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    monkeypatch.delenv("HULLGUARD_SKIP_UI_BUILD", raising=False)
+    monkeypatch.setattr(
+        dev.shutil, "which", lambda name: "/opt/node/npm" if name == "npm" else None
+    )
+
+    build_calls: list[int] = []
+
+    def fake_run(cmd, *, cwd=None, check=False, **kwargs):
+        build_calls.append(1)
+        html_path = tmp_path / "src" / "hullguard" / "assets" / "config_ui.html"
+        html_path.parent.mkdir(parents=True, exist_ok=True)
+        html_path.write_text("<html>rebuilt</html>\n", encoding="utf-8")
+        return subprocess.CompletedProcess(args=cmd, returncode=0)
+
+    monkeypatch.setattr(dev.subprocess, "run", fake_run)
+
+    # 1. Absent ui/package.json -> skip
+    assert dev.ensure_ui_built(tmp_path) is False
+    assert build_calls == []
+
+    # 2. Fresh workspace without stamp -> rebuild
+    _seed_ui_workspace(tmp_path, with_node_modules=True, with_html=True)
+    assert dev.ensure_ui_built(tmp_path) is True
+    assert len(build_calls) == 1
+
+    # 3. Matching hash & existing html -> skip
+    assert dev.ensure_ui_built(tmp_path) is False
+    assert len(build_calls) == 1
+
+    # 4. File edited -> rebuild
+    app_tsx = tmp_path / "ui" / "src" / "App.tsx"
+    app_tsx.write_text("export const App = () => 1;\n", encoding="utf-8")
+    assert dev.ensure_ui_built(tmp_path) is True
+    assert len(build_calls) == 2
+
+    # 5. HULLGUARD_SKIP_UI_BUILD=1 with existing html -> skip even when stale
+    app_tsx.write_text("export const App = () => 2;\n", encoding="utf-8")
+    monkeypatch.setenv("HULLGUARD_SKIP_UI_BUILD", "1")
+    assert dev.ensure_ui_built(tmp_path) is False
+    assert len(build_calls) == 2
+
+    # 6. File deleted -> rebuild once skip env is cleared
+    monkeypatch.delenv("HULLGUARD_SKIP_UI_BUILD", raising=False)
+    app_tsx.unlink()
+    assert dev.ensure_ui_built(tmp_path) is True
+    assert len(build_calls) == 3

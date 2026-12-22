@@ -35,6 +35,15 @@ _ROOT_DOC_NAMES = (
     "CHANGELOG.md",
 )
 _IGNORED_SCHEMES = ("http://", "https://", "mailto:", "tel:", "data:", "javascript:")
+_UI_HASH_STATIC_FILES = (
+    "ui/index.html",
+    "ui/vite.config.ts",
+    "ui/tsconfig.json",
+    "ui/package.json",
+    "ui/package-lock.json",
+)
+_UI_BUILD_STAMP_REL = Path("ui/dist/.build-input.sha256")
+_UI_ASSET_HTML_REL = Path("src/hullguard/assets/config_ui.html")
 
 
 def _venv_python(venv_dir: Path) -> Path | None:
@@ -405,6 +414,124 @@ def check_docs(*, repo_root: Path = REPO_ROOT) -> int:
     return len(doc_files)
 
 
+def _resolve_npm() -> str:
+    """Resolve the `npm` executable (handling `npm.cmd` on Windows)."""
+    npm_bin = shutil.which("npm")
+    if npm_bin is None and os.name == "nt":
+        npm_bin = shutil.which("npm.cmd")
+    if npm_bin is None:
+        raise FileNotFoundError(
+            "Node.js >=22 / `npm` was not found on PATH. Install Node.js >=22 to use UI commands."
+        )
+    return npm_bin
+
+
+def _require_ui_node_modules(repo_root: Path) -> Path:
+    """Return `<repo_root>/ui/node_modules`, raising if dependencies are not installed."""
+    node_modules = repo_root / "ui" / "node_modules"
+    if not node_modules.is_dir():
+        raise FileNotFoundError(
+            f"UI dependencies are missing ({node_modules} not found). "
+            "Run `python scripts/dev.py ui-install` (or `npm --prefix ui ci`) first."
+        )
+    return node_modules
+
+
+def compute_ui_input_hash(repo_root: Path) -> str:
+    """Compute a deterministic SHA-256 hash over Config UI source and config inputs."""
+    candidates: list[Path] = []
+    ui_src = repo_root / "ui" / "src"
+    if ui_src.is_dir():
+        candidates.extend(path for path in ui_src.rglob("*") if path.is_file())
+    for rel_str in _UI_HASH_STATIC_FILES:
+        candidate = repo_root / rel_str
+        if candidate.is_file():
+            candidates.append(candidate)
+
+    entries = sorted({path.relative_to(repo_root).as_posix(): path for path in candidates}.items())
+    hasher = hashlib.sha256()
+    for rel_posix, path in entries:
+        hasher.update(rel_posix.encode("utf-8"))
+        hasher.update(b"\x00")
+        hasher.update(path.read_bytes())
+    return hasher.hexdigest()
+
+
+def ui_install(*, repo_root: Path = REPO_ROOT) -> None:
+    """Install locked Config UI dependencies via `npm --prefix ui ci`."""
+    npm_bin = _resolve_npm()
+    ui_dir = repo_root / "ui"
+    subprocess.run([npm_bin, "--prefix", str(ui_dir), "ci"], cwd=repo_root, check=True)
+
+
+def ui_dev(*, repo_root: Path = REPO_ROOT) -> None:
+    """Start the Vite dev server for the Config UI."""
+    _require_ui_node_modules(repo_root)
+    npm_bin = _resolve_npm()
+    ui_dir = repo_root / "ui"
+    subprocess.run([npm_bin, "--prefix", str(ui_dir), "run", "dev"], cwd=repo_root, check=True)
+
+
+def ui_build(*, repo_root: Path = REPO_ROOT) -> None:
+    """Build the Config UI via Vite and record the input hash stamp."""
+    _require_ui_node_modules(repo_root)
+    npm_bin = _resolve_npm()
+    ui_dir = repo_root / "ui"
+    subprocess.run([npm_bin, "--prefix", str(ui_dir), "run", "build"], cwd=repo_root, check=True)
+    stamp_path = repo_root / _UI_BUILD_STAMP_REL
+    stamp_path.parent.mkdir(parents=True, exist_ok=True)
+    stamp_path.write_text(f"{compute_ui_input_hash(repo_root)}\n", encoding="utf-8")
+
+
+def ui_test(*, repo_root: Path = REPO_ROOT) -> None:
+    """Run Config UI unit tests via Vitest."""
+    _require_ui_node_modules(repo_root)
+    npm_bin = _resolve_npm()
+    ui_dir = repo_root / "ui"
+    subprocess.run([npm_bin, "--prefix", str(ui_dir), "test"], cwd=repo_root, check=True)
+
+
+def ui_lint(*, repo_root: Path = REPO_ROOT) -> None:
+    """Run Biome lint, Biome format check, and TypeScript typecheck for `ui/`."""
+    _require_ui_node_modules(repo_root)
+    npm_bin = _resolve_npm()
+    ui_dir = repo_root / "ui"
+    for script in ("lint", "format:check", "typecheck"):
+        subprocess.run(
+            [npm_bin, "--prefix", str(ui_dir), "run", script],
+            cwd=repo_root,
+            check=True,
+        )
+
+
+def ui_check(*, repo_root: Path = REPO_ROOT) -> None:
+    """Run `ui_lint`, `ui_test`, and `ui_build` sequentially."""
+    ui_lint(repo_root=repo_root)
+    ui_test(repo_root=repo_root)
+    ui_build(repo_root=repo_root)
+
+
+def ensure_ui_built(repo_root: Path = REPO_ROOT) -> bool:
+    """Ensure the bundled Config UI HTML is up-to-date; return True if rebuilt."""
+    if not (repo_root / "ui" / "package.json").is_file():
+        return False
+
+    html_path = repo_root / _UI_ASSET_HTML_REL
+    if os.environ.get("HULLGUARD_SKIP_UI_BUILD") == "1" and html_path.is_file():
+        return False
+
+    stamp_path = repo_root / _UI_BUILD_STAMP_REL
+    if (
+        html_path.is_file()
+        and stamp_path.is_file()
+        and stamp_path.read_text(encoding="utf-8").strip() == compute_ui_input_hash(repo_root)
+    ):
+        return False
+
+    ui_build(repo_root=repo_root)
+    return True
+
+
 def run_tests(*, repo_root: Path = REPO_ROOT, coverage: bool = False) -> None:
     """Run pytest and the CLI `--verify-idempotent` smoke test."""
     py = resolve_python(repo_root)
@@ -500,6 +627,12 @@ def build_parser() -> argparse.ArgumentParser:
         "check-docs",
         help="Validate relative documentation links/images and OrcaCloud description rules.",
     )
+    sub.add_parser("ui-install", help="Install Config UI dependencies with `npm --prefix ui ci`.")
+    sub.add_parser("ui-dev", help="Start the Config UI Vite dev server.")
+    sub.add_parser("ui-build", help="Build the Config UI bundle via Vite.")
+    sub.add_parser("ui-test", help="Run Config UI unit tests via Vitest.")
+    sub.add_parser("ui-lint", help="Run Biome lint, format check, and TypeScript typecheck.")
+    sub.add_parser("ui-check", help="Run ui-lint, ui-test, and ui-build.")
 
     return parser
 
@@ -550,7 +683,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             checked = check_docs(repo_root=REPO_ROOT)
             print(f"Checked {checked} documentation files: all links valid.")
             return 0
-    except (ValueError, FileNotFoundError, OSError, subprocess.CalledProcessError) as exc:
+        if args.command == "ui-install":
+            ui_install(repo_root=REPO_ROOT)
+            return 0
+        if args.command == "ui-dev":
+            ui_dev(repo_root=REPO_ROOT)
+            return 0
+        if args.command == "ui-build":
+            ui_build(repo_root=REPO_ROOT)
+            return 0
+        if args.command == "ui-test":
+            ui_test(repo_root=REPO_ROOT)
+            return 0
+        if args.command == "ui-lint":
+            ui_lint(repo_root=REPO_ROOT)
+            return 0
+        if args.command == "ui-check":
+            ui_check(repo_root=REPO_ROOT)
+            return 0
+    except (
+        ValueError,
+        RuntimeError,
+        FileNotFoundError,
+        OSError,
+        subprocess.CalledProcessError,
+    ) as exc:
         print(f"dev.py error: {exc}", file=sys.stderr)
         return 1
 

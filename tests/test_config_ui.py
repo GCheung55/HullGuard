@@ -171,3 +171,25 @@ def test_config_ui_imports_without_orca_dependency() -> None:
 
     assert "orca" not in sys.modules
     assert "hullguard.config_ui" in sys.modules
+
+
+def test_read_bundled_template_missing_asset_has_actionable_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hullguard import config_ui
+
+    class _MissingResource:
+        def joinpath(self, _path: str) -> _MissingResource:
+            return self
+
+        def read_text(self, *, encoding: str = "utf-8") -> str:
+            del encoding
+            raise FileNotFoundError("assets/config_ui.html")
+
+    config_ui._read_bundled_template.cache_clear()
+    try:
+        monkeypatch.setattr(config_ui.resources, "files", lambda _pkg: _MissingResource())
+        with pytest.raises(FileNotFoundError, match=r"python scripts/dev\.py ui-build"):
+            config_ui._read_bundled_template()
+    finally:
+        config_ui._read_bundled_template.cache_clear()
