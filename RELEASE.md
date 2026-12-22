@@ -6,18 +6,20 @@ This runbook documents how to verify, version, build, tag, and publish a HullGua
 
 - Local `main` synced with `origin/main` and no uncommitted changes.
 - Python `>= 3.12` and `uv` installed (or `.venv` set up per [CONTRIBUTING.md](CONTRIBUTING.md)).
-- Passing [CI checks](.github/workflows/ci.yml) (`test-and-build` across Linux, macOS, and Windows on Python 3.12/3.13/3.14, `ui-browser-tests`, and `lint-and-typecheck`).
+- Node.js `>= 22` (with `npm`) installed and UI dependencies restored via `.venv/bin/python scripts/dev.py ui-install`.
+- Passing [CI checks](.github/workflows/ci.yml) (`ui-build-and-test`, `test-and-build` across Linux, macOS, and Windows on Python 3.12/3.13/3.14, `ui-browser-tests`, and `lint-and-typecheck`).
 - Push access to `GCheung55/HullGuard` (for branch pushes, PR merges, and `v*` tags).
 
 ## 1. Pre-Release Verification
 
-Run the test suite, lint and type checks, documentation link checks, and Playwright browser tests locally before cutting a release:
+Run the UI checks, test suite, lint and type checks, documentation link checks, and Playwright browser tests locally before cutting a release (`scripts/dev.py test` compiles `src/hullguard/assets/config_ui.html` via `ensure_ui_built()`; run `scripts/dev.py ui-build` first if invoking Playwright `pytest` standalone):
 
 ```bash
+.venv/bin/python scripts/dev.py ui-check
 .venv/bin/python scripts/dev.py test
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
-.venv/bin/mypy src scripts
+.venv/bin/mypy src scripts hatch_build.py
 .venv/bin/python scripts/dev.py check-docs
 .venv/bin/python -m pytest -v tests/test_config_ui_browser.py
 ```
@@ -43,10 +45,11 @@ HullGuard uses [Semantic Versioning 2.0.0](https://semver.org/) (`MAJOR.MINOR.PA
 5. Re-run tests, lint/type checks, doc checks, and build + verify the wheel locally to catch packaging issues before tagging:
 
    ```bash
+   .venv/bin/python scripts/dev.py ui-check
    .venv/bin/python scripts/dev.py test
    .venv/bin/ruff check .
    .venv/bin/ruff format --check .
-   .venv/bin/mypy src scripts
+   .venv/bin/mypy src scripts hatch_build.py
    .venv/bin/python scripts/dev.py check-docs
    .venv/bin/python scripts/dev.py build --verify
    ```
@@ -71,10 +74,11 @@ git push origin vX.Y.Z
 The `Release Wheel` workflow performs these steps on `ubuntu-latest` with Python 3.12:
 
 1. Verifies the pushed tag matches `v<version>` from [`src/hullguard/_version.py`](src/hullguard/_version.py) (fails immediately on mismatch).
-2. Runs `uv run --no-sync python scripts/dev.py test`.
-3. Builds the universal wheel with `uv build --wheel` (`dist/hullguard-X.Y.Z-py3-none-any.whl`).
-4. Runs `uv run --no-sync python scripts/dev.py verify-wheel --write-sha256`, which installs the built wheel `--no-deps --offline` into a clean temporary virtual environment without `orca`, verifies `hullguard.__version__`, `'hullguard-schema' in hullguard.render_config_ui()`, and `python -m hullguard.cli --inspect tests/fixtures/benchy_klipper.gcode --json`, and writes `dist/SHA256SUMS.txt`.
-5. Creates a **Draft** GitHub Release via `gh release create --draft` with the `.whl` file, `SHA256SUMS.txt`, and auto-generated release notes.
+2. Sets up Node.js 22 (caching `ui/package-lock.json`) and installs UI dependencies via `npm --prefix ui ci`.
+3. Runs `uv run --no-sync python scripts/dev.py test` (which compiles `src/hullguard/assets/config_ui.html` via `ensure_ui_built()` and runs unit + CLI smoke tests).
+4. Builds the universal wheel with `HULLGUARD_SKIP_UI_BUILD=1 uv build --wheel` (`dist/hullguard-X.Y.Z-py3-none-any.whl`), reusing the freshly compiled Config UI HTML.
+5. Runs `uv run --no-sync python scripts/dev.py verify-wheel --write-sha256`, which installs the built wheel `--no-deps --offline` into a clean temporary virtual environment without `orca`, verifies `hullguard.__version__`, `'hullguard-schema' in hullguard.render_config_ui()`, and `python -m hullguard.cli --inspect tests/fixtures/benchy_klipper.gcode --json`, and writes `dist/SHA256SUMS.txt`.
+6. Creates a **Draft** GitHub Release via `gh release create --draft` with the `.whl` file, `SHA256SUMS.txt`, and auto-generated release notes.
 
 Monitor the workflow run in GitHub Actions until it finishes.
 

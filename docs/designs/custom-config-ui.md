@@ -4,6 +4,8 @@
 - **Status:** Implemented
 - **Date:** 2026-12-10
 
+> **Note (Superseded Sections):** [`docs/designs/config-ui-build-architecture.md`](config-ui-build-architecture.md) supersedes this specification's **External Frontend Build Tooling** non-goal, its zero-build-tooling wheel packaging steps, and its naive `"http://"` substring offline-hygiene test rule. The visual design specification previously at `docs/designs/DESIGN.md` has moved to [`docs/designs/visual/DESIGN.md`](visual/DESIGN.md), and live design tokens now reside in [`ui/src/styles/globals.css`](../../ui/src/styles/globals.css).
+
 ---
 
 ## Overview

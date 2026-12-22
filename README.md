@@ -54,6 +54,7 @@ HullGuard reads sliced G-code in two streaming passes:
 
 - **OrcaSlicer `2.5.0-dev+`** (for plugin mode)
 - **Python `>= 3.12`** (for the standalone CLI or building from source)
+- **Node.js `>= 22`** (only when building the Config UI or wheel from source; not required for installing prebuilt wheels or running the standalone CLI)
 
 ### OrcaSlicer Plugin
 
@@ -65,7 +66,7 @@ HullGuard reads sliced G-code in two streaming passes:
 
 #### Option 2: Manual `.whl` Install
 
-1. Download `hullguard-<version>-py3-none-any.whl` from the [Releases](https://github.com/GCheung55/HullGuard/releases) page, or build it locally with `python scripts/dev.py build`.
+1. Download `hullguard-<version>-py3-none-any.whl` from the [Releases](https://github.com/GCheung55/HullGuard/releases) page, or build it locally with `python scripts/dev.py ui-install` followed by `python scripts/dev.py build` (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 2. Open OrcaSlicer's **Plugins** manager and install the `.whl` file.
 3. Enable HullGuard in your print profile under **Prepare → Process (Advanced) → Others → Slicing Pipeline Plugin → HullGuard - Post Processor**.
 
@@ -213,7 +214,8 @@ python -m hullguard.cli --inspect --in benchy.gcode --3mf project.3mf --all-laye
 
 - [Initial Design Specification](docs/designs/initial-spec.md)
 - [Custom HTML Config UI Design Spec](docs/designs/custom-config-ui.md)
-- [Config UI Design Tokens (`DESIGN.md`)](docs/designs/DESIGN.md)
+- [Config UI Build Architecture](docs/designs/config-ui-build-architecture.md)
+- [Config UI Visual Design System (`DESIGN.md`)](docs/designs/visual/DESIGN.md)
 - [OrcaCloud Listing Description](docs/orca-cloud.md)
 - [Release Process](RELEASE.md)
 - [Changelog](CHANGELOG.md)
