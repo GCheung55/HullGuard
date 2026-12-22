@@ -15,9 +15,17 @@ _SCHEMA_PLACEHOLDER = "__HULLGUARD_SCHEMA_JSON__"
 
 @functools.lru_cache(maxsize=1)
 def _read_bundled_template() -> str:
-    return (
-        resources.files("hullguard").joinpath("assets/config_ui.html").read_text(encoding="utf-8")
-    )
+    try:
+        return (
+            resources.files("hullguard")
+            .joinpath("assets/config_ui.html")
+            .read_text(encoding="utf-8")
+        )
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            "Bundled Config UI template 'hullguard/assets/config_ui.html' is missing. "
+            "Run `python scripts/dev.py ui-build` to build it before running HullGuard."
+        ) from exc
 
 
 _EXPERT_TYPE_CAUTION = (
