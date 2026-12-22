@@ -719,3 +719,172 @@ class TestPass1StateIsolation:
         assert captured_states[0].in_e == pytest.approx(0.0)
         assert captured_states[0].out_e == pytest.approx(123.45)
         assert captured_states[0].needs_m82_resync is True
+
+
+def _force_slow_path_lines(lines: list[str]) -> list[str]:
+    """Append an inline comment to canonical G1 lines so they bypass the fast path."""
+    out: list[str] = []
+    for idx, line in enumerate(lines):
+        probe = line[1:] if idx == 0 and line.startswith("\ufeff") else line
+        if probe.startswith(("G1 ", "G1\t")) and ";" not in probe and "*" not in probe:
+            if line.endswith("\r\n"):
+                out.append(f"{line[:-2]} ; diff\r\n")
+            elif line.endswith("\n"):
+                out.append(f"{line[:-1]} ; diff\n")
+            else:
+                out.append(f"{line} ; diff")
+        else:
+            out.append(line)
+    return out
+
+
+class TestCanonicalG1FastPath:
+    @pytest.mark.parametrize("fixture_name", ["benchy_klipper.gcode", "benchy_bambu.gcode"])
+    def test_differential_fixtures_match_slow_path(self, fixture_name: str) -> None:
+        cfg = HullGuardConfig()
+        lines = (FIXTURES_DIR / fixture_name).read_text(encoding="utf-8").splitlines(keepends=True)
+        fast_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+        assert fast_result == slow_result
+
+    def test_differential_modes_repeated_params_case_and_mixed_syntax(self) -> None:
+        cfg = HullGuardConfig()
+        lines = [
+            "\ufeffG1 X1.0 Y2.0 E0.5\r\n",
+            "G91\r\n",
+            ";LAYER_CHANGE\r\n",
+            ";Z:0.2\r\n",
+            ";HEIGHT:0.2\r\n",
+            ";TYPE:Internal solid infill\r\n",
+            "G1 X5 Y0 E2.0 F3000\r\n",
+            "G1\tx5\ty0\te1.5\r\n",
+            "G1 X0 Y0 E1.0\r\n",
+            "G1 \r\n",
+            "G1\t\r\n",
+            "G90\r\n",
+            "M82\r\n",
+            "G92 E10.0\r\n",
+            "G1 X10 X20 Y5 y15 E11.0 e12.5 F4200\r\n",
+            "G1 X20 Y15 E14.0\r\n",
+            "G1 X25 Y15 E13.0\r\n",
+            "G1 X30 Y15 F6000\r\n",
+            "G92 X0 Y0\r\n",
+            "G1 X0 Y0 E15.0\r\n",
+            "G1 X10 Y0 E18.0 ; inline comment\r\n",
+            "G1 X20 Y0 E20.0*42\r\n",
+            "N100 G1 X30 Y0 E22.0\r\n",
+            "g1 X40 Y0 E24.0\r\n",
+            "G01 X50 Y0 E26.0\r\n",
+            "  G1 X60 Y0 E28.0\r\n",
+            ";WIPE_START\r\n",
+            "G1 X62 Y0 E29.0\r\n",
+            ";WIPE_END\r\n",
+            "G1 X70 Y0 E31.0\r\n",
+            ";TYPE:Outer wall\r\n",
+            "G1 X80 Y0 E35.0\r\n",
+            ";TYPE:Top surface\r\n",
+            "G1 X90 Y0 E39.0\r\n",
+            "; CP TOOLCHANGE START\r\n",
+            "G1 X95 Y0 E42.0\r\n",
+            ";LAYER_CHANGE\r\n",
+            ";Z:0.4\r\n",
+            ";HEIGHT:0.2\r\n",
+            "M83\r\n",
+            ";TYPE:Sparse infill\r\n",
+            "G1 X10 Y10 E3.5\r\n",
+            ";TYPE:Internal bridge\r\n",
+            "G1 X20 Y10 E4.25\r\n",
+            ";TYPE:Bridge\r\n",
+            "G1 X30 Y10 E1.75\r\n",
+            "; EXECUTABLE_BLOCK_END\r\n",
+            "G1 X40 Y10 E5.0\r\n",
+        ]
+
+        fast_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+
+        assert fast_result == slow_result
+        assert fast_result.line_ending == "\r\n"
+        assert len(fast_result.stats) == 2
+
+    @pytest.mark.parametrize(
+        "bad_g1",
+        [
+            "G1 X10 Eabc\n",
+            "G1 X10 Enan\n",
+            "G1 X10 Einf\n",
+            "G1 X10 E-inf\n",
+            "G1 X10 E\n",
+            "G1 X10 Fbad\n",
+            "G1 X10 Znan\n",
+            "G1 X10 123\n",
+            "G1\tX10\tEbad\n",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "context_prefix",
+        [
+            ["M83\n"],  # before layer 0
+            ["M83\n", ";LAYER_CHANGE\n", ";TYPE:Internal solid infill\n"],  # tracked feature
+            ["M83\n", ";LAYER_CHANGE\n", ";TYPE:Outer wall\n"],  # untracked wall feature
+            ["M83\n", ";LAYER_CHANGE\n", ";TYPE:Inner wall\n"],  # untracked wall feature
+            [
+                "M83\n",
+                ";LAYER_CHANGE\n",
+                ";TYPE:Internal solid infill\n",
+                ";WIPE_START\n",
+            ],  # inside wipe
+        ],
+    )
+    def test_malformed_or_non_finite_canonical_g1_raises_value_error(
+        self, context_prefix: list[str], bad_g1: str
+    ) -> None:
+        with pytest.raises(ValueError):
+            analyze_stream_with_header([*context_prefix, bad_g1], HullGuardConfig())
+
+    def test_canonical_g1_bypasses_parse_line_while_non_canonical_uses_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.analyzer as analyzer_mod
+
+        seen_in_parse_line: list[str] = []
+        real_parse_line = analyzer_mod.parse_line
+
+        def _spy_parse_line(line: str) -> ParsedLine:
+            seen_in_parse_line.append(line)
+            return real_parse_line(line)
+
+        monkeypatch.setattr(analyzer_mod, "parse_line", _spy_parse_line)
+
+        canonical_lines = [
+            "G1 X10 Y10 E1.0\n",
+            "G1\tX20\tY10\tE2.0\n",
+            "G1 X30 Y10 F3000\n",
+            "G1 \n",
+        ]
+        non_canonical_lines = [
+            "G0 X5 Y5 F6000\n",
+            "G2 X10 Y10 I2 J0 E0.5\n",
+            "g1 X35 Y10 E0.5\n",
+            "G01 X40 Y10 E0.5\n",
+            "  G1 X45 Y10 E0.5\n",
+            "N10 G1 X50 Y10 E0.5\n",
+            "G1 X55 Y10 E0.5 ; inline\n",
+            "G1 X60 Y10 E0.5*42\n",
+        ]
+        stream = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            *canonical_lines,
+            *non_canonical_lines,
+        ]
+
+        res = analyze_stream_with_header(stream, HullGuardConfig())
+        assert res.skip_reason is None
+        assert res.stats[0].solid_infill_e == pytest.approx(6.5)
+
+        for line in canonical_lines:
+            assert line not in seen_in_parse_line
+        for line in non_canonical_lines:
+            assert line in seen_in_parse_line
