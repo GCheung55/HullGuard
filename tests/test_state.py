@@ -243,3 +243,60 @@ class TestMotionEvaluation:
         m_pass1.apply_motion("G1", {"X": 5.0, "E": 4.0}, pre_layer=True)
         assert m_pass1.state.in_e == pytest.approx(4.0)
         assert m_pass1.state.out_e == pytest.approx(0.0)
+
+    def test_motion_step_namedtuple_contract_and_immutability(self) -> None:
+        assert MotionStep._fields == (
+            "has_e",
+            "e_val",
+            "delta_e",
+            "has_xy_disp",
+            "is_arc",
+            "is_extruding_xy",
+        )
+        machine = GCodeStateMachine(track_output_e=False)
+        step = machine.apply_motion("G1", {"X": 1.0, "Y": 2.0, "E": 0.5})
+        assert isinstance(step, MotionStep)
+        assert isinstance(step, tuple)
+        expected = MotionStep(
+            has_e=True,
+            e_val=0.5,
+            delta_e=0.5,
+            has_xy_disp=True,
+            is_arc=False,
+            is_extruding_xy=True,
+        )
+        assert step == expected
+        with pytest.raises(AttributeError):
+            step.has_e = False  # type: ignore[misc]
+
+    def test_apply_motion_inlined_relative_and_partial_xy_updates(self) -> None:
+        # Relative XYZ starting from unknown cur_x/cur_y
+        machine = GCodeStateMachine(track_output_e=False)
+        machine.apply_modal_or_reset("G91", {})
+        step_x = machine.apply_motion("G1", {"X": 2.0, "E": 0.5})
+        assert step_x.has_xy_disp is True
+        assert step_x.is_extruding_xy is True
+        assert machine.state.cur_x == pytest.approx(2.0)
+        assert machine.state.cur_y is None
+
+        step_y = machine.apply_motion("G1", {"Y": -1.5, "E": 0.25})
+        assert step_y.has_xy_disp is True
+        assert machine.state.cur_y == pytest.approx(-1.5)
+
+        step_zero = machine.apply_motion("G1", {"X": 0.0, "Y": 0.0, "E": 0.1})
+        assert step_zero.has_xy_disp is False
+        assert step_zero.is_extruding_xy is False
+
+        step_no_xy = machine.apply_motion("G1", {"E": 0.1})
+        assert step_no_xy.has_xy_disp is False
+        assert step_no_xy.is_extruding_xy is False
+
+        # Standalone apply_motion_xy partial X/Y/empty updates
+        st = RewriteState()
+        assert apply_motion_xy(st, {}) is False
+        assert apply_motion_xy(st, {"Y": 5.0}) is True
+        assert st.cur_x is None
+        assert st.cur_y == pytest.approx(5.0)
+        st.xyz_relative = True
+        assert apply_motion_xy(st, {"Y": 1.0}) is True
+        assert st.cur_y == pytest.approx(6.0)

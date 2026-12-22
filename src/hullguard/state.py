@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from typing import NamedTuple
 
 from hullguard.models import ExtrusionMode, RewriteState
 from hullguard.parser import ParsedLine
@@ -13,8 +13,7 @@ EXTRUDING_COMMANDS: frozenset[str] = frozenset({"G1", "G2", "G3"})
 ARC_COMMANDS: frozenset[str] = frozenset({"G2", "G3"})
 
 
-@dataclass(frozen=True, slots=True)
-class MotionStep:
+class MotionStep(NamedTuple):
     """Result of evaluating a `G0`-`G3` motion command against interpreter state."""
 
     has_e: bool
@@ -127,13 +126,29 @@ class GCodeStateMachine:
     ) -> MotionStep:
         """Evaluate a `G0`-`G3` move, updating XY and E positions."""
         state = self.state
-        has_xy_disp = apply_motion_xy(state, params)
-        has_e = "E" in params
-        e_val = 0.0
-        delta_e = 0.0
+        x_val = params.get("X")
+        y_val = params.get("Y")
+        if state.xyz_relative:
+            has_xy_disp = (x_val is not None and x_val != 0.0) or (
+                y_val is not None and y_val != 0.0
+            )
+            if x_val is not None:
+                state.cur_x = (state.cur_x if state.cur_x is not None else 0.0) + x_val
+            if y_val is not None:
+                state.cur_y = (state.cur_y if state.cur_y is not None else 0.0) + y_val
+        else:
+            has_xy_disp = (x_val is not None and (state.cur_x is None or x_val != state.cur_x)) or (
+                y_val is not None and (state.cur_y is None or y_val != state.cur_y)
+            )
+            if x_val is not None:
+                state.cur_x = x_val
+            if y_val is not None:
+                state.cur_y = y_val
 
-        if has_e:
-            e_val = params["E"]
+        e_param = params.get("E")
+        if e_param is not None:
+            has_e = True
+            e_val = e_param
             if state.extrusion_mode is ExtrusionMode.RELATIVE:
                 delta_e = e_val
                 state.in_e += e_val
@@ -144,16 +159,16 @@ class GCodeStateMachine:
                 state.in_e = e_val
                 if pre_layer and self.track_output_e:
                     state.out_e = e_val
+        else:
+            has_e = False
+            e_val = 0.0
+            delta_e = 0.0
 
         is_arc = command in ARC_COMMANDS and ("I" in params or "J" in params or "R" in params)
         is_extruding_xy = (
             command in EXTRUDING_COMMANDS and has_e and delta_e > 0.0 and (is_arc or has_xy_disp)
         )
-        return MotionStep(
-            has_e=has_e,
-            e_val=e_val,
-            delta_e=delta_e,
-            has_xy_disp=has_xy_disp,
-            is_arc=is_arc,
-            is_extruding_xy=is_extruding_xy,
+        return tuple.__new__(
+            MotionStep,
+            (has_e, e_val, delta_e, has_xy_disp, is_arc, is_extruding_xy),
         )

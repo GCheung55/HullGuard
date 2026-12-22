@@ -350,20 +350,6 @@ def rewrite_stream(
 
         params = parsed.params
 
-        if machine.apply_modal_or_reset(cmd, params):
-            yield raw_line
-            if (
-                cmd == "G92"
-                and layer_idx > max_flagged_layer
-                and not state.needs_m82_resync
-                and abs(state.out_e - state.in_e) <= 1e-6
-            ):
-                yield from _emit_tail_passthrough(
-                    line_iter, layer_idx, in_thumbnail, layer_stats, cfg, line_ending
-                )
-                return
-            continue
-
         if cmd in MOTION_COMMANDS:
             step = machine.apply_motion(cmd, params, pre_layer=(layer_idx == -1))
 
@@ -412,6 +398,20 @@ def rewrite_stream(
                 yield f"{new_code}{parsed.comment}{parsed.newline}"
             else:
                 yield raw_line
+            continue
+
+        if machine.apply_modal_or_reset(cmd, params):
+            yield raw_line
+            if (
+                cmd == "G92"
+                and layer_idx > max_flagged_layer
+                and not state.needs_m82_resync
+                and abs(state.out_e - state.in_e) <= 1e-6
+            ):
+                yield from _emit_tail_passthrough(
+                    line_iter, layer_idx, in_thumbnail, layer_stats, cfg, line_ending
+                )
+                return
             continue
 
         yield raw_line
