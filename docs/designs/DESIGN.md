@@ -111,7 +111,7 @@ The tonal balance pairs high-contrast warm stone neutrals (**Pure Canvas White**
 
 ## 2. Color Palette & Roles
 
-All colors below are converted directly from the OKLCH custom properties declared in [`globals.css`](globals.css) (a reference-only token sheet not imported at runtime). Because HullGuard runs offline inside OrcaSlicer's WebView, [`config_ui.html`](../../src/hullguard/assets/config_ui.html) inlines static `--hg-*` hex/`rgba` equivalents and lets `--orca-*` host variables override matching base/accent surfaces when injected by OrcaSlicer while retaining these exact shadcn tokens as fallbacks and status colors.
+All colors below are converted directly from the OKLCH custom properties declared in [`globals.css`](../../ui/src/styles/globals.css) (a reference-only token sheet not imported at runtime). Because HullGuard runs offline inside OrcaSlicer's WebView, [`config_ui.html`](../../src/hullguard/assets/config_ui.html) inlines static `--hg-*` hex/`rgba` equivalents and lets `--orca-*` host variables override matching base/accent surfaces when injected by OrcaSlicer while retaining these exact shadcn tokens as fallbacks and status colors.
 
 ### Primary Foundation
 
