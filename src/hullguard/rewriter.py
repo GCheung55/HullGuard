@@ -76,6 +76,24 @@ def _flush_lazy_motion_state(
             state.out_e = e_val + e_offset
 
 
+def _can_enter_tail_passthrough(
+    layer_idx: int,
+    max_flagged_layer: int,
+    last_absolute_e_layer: int,
+    num_layers: int,
+    state: RewriteState,
+) -> bool:
+    if layer_idx <= max_flagged_layer or state.needs_m82_resync:
+        return False
+    if abs(state.out_e - state.in_e) <= 1e-6:
+        return True
+    return (
+        state.extrusion_mode is ExtrusionMode.RELATIVE
+        and layer_idx < num_layers
+        and layer_idx > last_absolute_e_layer
+    )
+
+
 def _emit_tail_passthrough(
     line_iter: Iterator[str],
     layer_idx: int,
@@ -374,6 +392,11 @@ def rewrite_stream(
         else dict.fromkeys(flagged_layers, cfg.solid_flow_mult)
     )
     max_flagged_layer = max(flagged_map, default=-1)
+    num_layers = len(layer_stats)
+    last_absolute_e_layer = max(
+        (s.index for s in layer_stats if s.uses_absolute_e),
+        default=-1,
+    )
     current_layer_mult: float | None = None
     target_mult: float | None = None
     local_g92_mode = cfg.m82_resync_mode == "local_g92"
@@ -509,6 +532,17 @@ def rewrite_stream(
                             )
                         if current_layer_mult is not None:
                             break
+                        if _can_enter_tail_passthrough(
+                            layer_idx,
+                            max_flagged_layer,
+                            last_absolute_e_layer,
+                            num_layers,
+                            state,
+                        ):
+                            yield from _emit_tail_passthrough(
+                                line_iter, layer_idx, in_thumbnail, layer_stats, cfg, line_ending
+                            )
+                            return
                         continue
                     yield cur_line
                     continue
@@ -695,10 +729,12 @@ def rewrite_stream(
                     f"; HULLGUARD_DEBUG layer={layer_idx} flagged={flagged_bit} "
                     f"solid_e={solid_e:.3f} mult={mult:.3f}{line_ending}"
                 )
-            if (
-                layer_idx > max_flagged_layer
-                and not state.needs_m82_resync
-                and abs(state.out_e - state.in_e) <= 1e-6
+            if _can_enter_tail_passthrough(
+                layer_idx,
+                max_flagged_layer,
+                last_absolute_e_layer,
+                num_layers,
+                state,
             ):
                 yield from _emit_tail_passthrough(
                     line_iter, layer_idx, in_thumbnail, layer_stats, cfg, line_ending

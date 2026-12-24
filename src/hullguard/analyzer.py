@@ -52,6 +52,7 @@ class _LayerAccumulator:
     bridge_e: float = 0.0
     internal_bridge_e: float = 0.0
     top_surface_e: float = 0.0
+    uses_absolute_e: bool = True
 
     def to_stats(self) -> LayerStats:
         return LayerStats(
@@ -64,6 +65,7 @@ class _LayerAccumulator:
             bridge_e=self.bridge_e,
             internal_bridge_e=self.internal_bridge_e,
             top_surface_e=self.top_surface_e,
+            uses_absolute_e=self.uses_absolute_e,
         )
 
 
@@ -316,7 +318,10 @@ def analyze_stream_with_header(
             if current_layer is not None:
                 stats.append(current_layer.to_stats())
             layer_idx += 1
-            current_layer = _LayerAccumulator(index=layer_idx)
+            current_layer = _LayerAccumulator(
+                index=layer_idx,
+                uses_absolute_e=not is_relative_e,
+            )
             machine.on_layer_change()
             is_solid_infill = False
             is_total_solid = False
@@ -415,6 +420,8 @@ def analyze_stream_with_header(
             in_e = state.in_e
             xyz_relative = state.xyz_relative
             is_relative_e = state.extrusion_mode is _relative_mode
+            if current_layer is not None and not is_relative_e:
+                current_layer.uses_absolute_e = True
             continue
 
         if cmd == "M200" and params.get("D", 0.0) > 0.0:
