@@ -6,6 +6,7 @@ import io
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from hullguard.config import HullGuardConfig
@@ -105,19 +106,41 @@ def analyze_stream_with_header(
     can_accumulate = False
 
     _float = float
-    _isfinite = math.isfinite
+    _inf = math.inf
+    _neg_inf = -math.inf
     _fast_axes = _FAST_AXES
     _relative_mode = ExtrusionMode.RELATIVE
+    last_f_tok = ""
 
-    for line_num, raw_line in enumerate(lines):
+    cur_x = state.cur_x
+    cur_y = state.cur_y
+    in_e = state.in_e
+    xyz_relative = state.xyz_relative
+    is_relative_e = state.extrusion_mode is _relative_mode
+    xv = 0.0
+    yv = 0.0
+    ev = 0.0
+
+    line_iter = iter(lines)
+    try:
+        first_line = next(line_iter)
+    except StopIteration:
+        return StreamAnalysis(
+            stats=[],
+            skip_reason=None,
+            has_sentinel=False,
+            line_ending="\n",
+        )
+
+    if first_line.startswith("\ufeff"):
+        first_line = first_line[1:]
+
+    for raw_line in chain((first_line,), line_iter):
         if line_ending is None:
             if raw_line.endswith("\r\n"):
                 line_ending = "\r\n"
             elif raw_line.endswith("\n"):
                 line_ending = "\n"
-
-        if line_num == 0 and raw_line.startswith("\ufeff"):
-            raw_line = raw_line[1:]
 
         if in_thumbnail:
             if is_thumbnail_end_line(raw_line):
@@ -125,75 +148,129 @@ def analyze_stream_with_header(
             continue
 
         if raw_line.startswith(("G1 ", "G1\t")) and ";" not in raw_line and "*" not in raw_line:
-            x_val: float | None = None
-            y_val: float | None = None
-            e_val: float | None = None
-            for tok in raw_line[3:].split():
-                if len(tok) < 2:
-                    raise ValueError(
-                        f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
-                    )
-                axis = tok[0]
-                if axis not in _fast_axes and not axis.isalpha():
-                    raise ValueError(
-                        f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
-                    )
+            parts = raw_line[3:].split()
+            n_parts = len(parts)
+            parsed_fast = False
+            if (
+                n_parts == 4
+                and parts[0][0] == "X"
+                and parts[1][0] == "Y"
+                and parts[2][0] == "E"
+                and parts[3][0] == "F"
+            ):
+                t0, t1, t2, t3 = parts
                 try:
-                    val = _float(tok[1:])
-                except ValueError as exc:
-                    raise ValueError(
-                        f"Malformed numeric value in token {tok!r} in line: {raw_line!r}"
-                    ) from exc
-                if not _isfinite(val):
-                    raise ValueError(
-                        f"Non-finite numeric value in token {tok!r} in line: {raw_line!r}"
-                    )
-                if axis in ("X", "x"):
-                    x_val = val
-                elif axis in ("Y", "y"):
-                    y_val = val
-                elif axis in ("E", "e"):
-                    e_val = val
+                    xv = _float(t0[1:])
+                    yv = _float(t1[1:])
+                    ev = _float(t2[1:])
+                    if _neg_inf < xv < _inf and _neg_inf < yv < _inf and _neg_inf < ev < _inf:
+                        if t3 == last_f_tok:
+                            parsed_fast = True
+                        else:
+                            fv = _float(t3[1:])
+                            if _neg_inf < fv < _inf:
+                                last_f_tok = t3
+                                parsed_fast = True
+                except ValueError:
+                    pass
+            elif n_parts == 3 and parts[0][0] == "X" and parts[1][0] == "Y" and parts[2][0] == "E":
+                t0, t1, t2 = parts
+                try:
+                    xv = _float(t0[1:])
+                    yv = _float(t1[1:])
+                    ev = _float(t2[1:])
+                    if _neg_inf < xv < _inf and _neg_inf < yv < _inf and _neg_inf < ev < _inf:
+                        parsed_fast = True
+                except ValueError:
+                    pass
 
-            if state.xyz_relative:
-                has_xy_disp = (x_val is not None and x_val != 0.0) or (
-                    y_val is not None and y_val != 0.0
-                )
-                if x_val is not None:
-                    state.cur_x = (state.cur_x if state.cur_x is not None else 0.0) + x_val
-                if y_val is not None:
-                    state.cur_y = (state.cur_y if state.cur_y is not None else 0.0) + y_val
-            else:
-                has_xy_disp = False
-                if x_val is not None:
-                    if state.cur_x is None or x_val != state.cur_x:
-                        has_xy_disp = True
-                    state.cur_x = x_val
-                if y_val is not None:
-                    if not has_xy_disp and (state.cur_y is None or y_val != state.cur_y):
-                        has_xy_disp = True
-                    state.cur_y = y_val
-
-            if e_val is not None:
-                if state.extrusion_mode is _relative_mode:
-                    delta_e = e_val
-                    state.in_e += e_val
+            if parsed_fast:
+                if xyz_relative:
+                    has_xy_disp = xv != 0.0 or yv != 0.0
+                    cur_x = (0.0 if cur_x is None else cur_x) + xv
+                    cur_y = (0.0 if cur_y is None else cur_y) + yv
                 else:
-                    delta_e = e_val - state.in_e
-                    state.in_e = e_val
-                if can_accumulate and current_layer is not None and delta_e > 0.0 and has_xy_disp:
-                    if is_solid_infill:
-                        current_layer.solid_infill_e += delta_e
-                    if is_total_solid:
-                        current_layer.total_solid_e += delta_e
-                    if is_sparse:
-                        current_layer.sparse_infill_e += delta_e
-                    if is_bridge:
-                        current_layer.bridge_e += delta_e
-                    if is_internal_bridge:
-                        current_layer.internal_bridge_e += delta_e
-                    if is_top_surface:
-                        current_layer.top_surface_e += delta_e
+                    has_xy_disp = xv != cur_x or yv != cur_y
+                    cur_x = xv
+                    cur_y = yv
+                if is_relative_e:
+                    delta_e = ev
+                    in_e += ev
+                else:
+                    delta_e = ev - in_e
+                    in_e = ev
+            else:
+                x_val: float | None = None
+                y_val: float | None = None
+                e_val: float | None = None
+                for tok in parts:
+                    if len(tok) < 2:
+                        raise ValueError(
+                            f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
+                        )
+                    axis = tok[0]
+                    if axis not in _fast_axes and not axis.isalpha():
+                        raise ValueError(
+                            f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
+                        )
+                    try:
+                        val = _float(tok[1:])
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"Malformed numeric value in token {tok!r} in line: {raw_line!r}"
+                        ) from exc
+                    if not (_neg_inf < val < _inf):
+                        raise ValueError(
+                            f"Non-finite numeric value in token {tok!r} in line: {raw_line!r}"
+                        )
+                    if axis in ("X", "x"):
+                        x_val = val
+                    elif axis in ("Y", "y"):
+                        y_val = val
+                    elif axis in ("E", "e"):
+                        e_val = val
+
+                if xyz_relative:
+                    has_xy_disp = (x_val is not None and x_val != 0.0) or (
+                        y_val is not None and y_val != 0.0
+                    )
+                    if x_val is not None:
+                        cur_x = (cur_x if cur_x is not None else 0.0) + x_val
+                    if y_val is not None:
+                        cur_y = (cur_y if cur_y is not None else 0.0) + y_val
+                else:
+                    has_xy_disp = False
+                    if x_val is not None:
+                        if cur_x is None or x_val != cur_x:
+                            has_xy_disp = True
+                        cur_x = x_val
+                    if y_val is not None:
+                        if not has_xy_disp and (cur_y is None or y_val != cur_y):
+                            has_xy_disp = True
+                        cur_y = y_val
+
+                if e_val is None:
+                    continue
+                if is_relative_e:
+                    delta_e = e_val
+                    in_e += e_val
+                else:
+                    delta_e = e_val - in_e
+                    in_e = e_val
+
+            if can_accumulate and current_layer is not None and delta_e > 0.0 and has_xy_disp:
+                if is_solid_infill:
+                    current_layer.solid_infill_e += delta_e
+                if is_total_solid:
+                    current_layer.total_solid_e += delta_e
+                if is_sparse:
+                    current_layer.sparse_infill_e += delta_e
+                if is_bridge:
+                    current_layer.bridge_e += delta_e
+                if is_internal_bridge:
+                    current_layer.internal_bridge_e += delta_e
+                if is_top_surface:
+                    current_layer.top_surface_e += delta_e
             continue
 
         if (
@@ -284,7 +361,13 @@ def analyze_stream_with_header(
         params = parsed.params
 
         if cmd in MOTION_COMMANDS:
+            state.cur_x = cur_x
+            state.cur_y = cur_y
+            state.in_e = in_e
             step = machine.apply_motion(cmd, params)
+            cur_x = state.cur_x
+            cur_y = state.cur_y
+            in_e = state.in_e
 
             if can_accumulate and current_layer is not None and step.is_extruding_xy:
                 if is_solid_infill:
@@ -301,7 +384,15 @@ def analyze_stream_with_header(
                     current_layer.top_surface_e += step.delta_e
             continue
 
+        state.cur_x = cur_x
+        state.cur_y = cur_y
+        state.in_e = in_e
         if machine.apply_modal_or_reset(cmd, params):
+            cur_x = state.cur_x
+            cur_y = state.cur_y
+            in_e = state.in_e
+            xyz_relative = state.xyz_relative
+            is_relative_e = state.extrusion_mode is _relative_mode
             continue
 
         if cmd == "M200" and params.get("D", 0.0) > 0.0:
@@ -314,6 +405,10 @@ def analyze_stream_with_header(
                     has_sentinel=has_sentinel,
                     line_ending=line_ending or "\n",
                 )
+
+    state.cur_x = cur_x
+    state.cur_y = cur_y
+    state.in_e = in_e
 
     if deferred_m200_reason is not None:
         return StreamAnalysis(
