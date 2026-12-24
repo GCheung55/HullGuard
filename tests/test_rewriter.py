@@ -679,7 +679,21 @@ class TestUnflaggedFastPath:
         assert "G1 X35 Y10 E2.0\n" not in parsed_lines
         assert "G1 X70 Y10 E4.0\n" not in parsed_lines
 
-    def test_emit_debug_comments_and_thumbnails_in_tail_passthrough(self) -> None:
+    def test_emit_debug_comments_and_thumbnails_in_tail_passthrough(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
         cfg = HullGuardConfig(emit_debug_comments=True, solid_flow_mult=0.90)
         lines = [
             "M83\n",
@@ -697,8 +711,10 @@ class TestUnflaggedFastPath:
             "G1 X30 Y10 E2.0\n",
         ]
         stats, _ = analyze_stream(lines, cfg)
+        assert [s.uses_absolute_e for s in stats] == [False, False, False]
         out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
 
+        assert tail_calls == 1
         debug_lines = [ln for ln in out if ln.startswith("; HULLGUARD_DEBUG ")]
         assert debug_lines == [
             "; HULLGUARD_DEBUG layer=0 flagged=1 solid_e=10.000 mult=0.900\n",
@@ -707,6 +723,186 @@ class TestUnflaggedFastPath:
         ]
         assert "; THUMBNAIL_BLOCK_START\n" in out
         assert "; THUMBNAIL_BLOCK_END\n" in out
+
+    def test_m83_tail_passthrough_with_g91_g90_end_gcode(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E10.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X20 Y10 E1.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X30 Y10 E2.0\n",
+            "G91\n",
+            "G1 Z5 F600\n",
+            "G90\n",
+            "M84\n",
+        ]
+        stats, skip_reason = analyze_stream(lines, cfg)
+        assert skip_reason is None
+        assert [s.uses_absolute_e for s in stats] == [False, False, False]
+
+        out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
+        assert tail_calls == 1
+        assert "G1 X10 Y10 E9.00000\n" in out
+        assert "G1 X20 Y10 E1.0\n" in out
+        assert "G1 X30 Y10 E2.0\n" in out
+        assert out[-4:] == ["G91\n", "G1 Z5 F600\n", "G90\n", "M84\n"]
+
+    def test_m83_mid_tail_switch_to_m82_preserves_offset_and_defers_tail_passthrough(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_layers: list[int] = []
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(line_iter, layer_idx, *args, **kwargs):  # type: ignore[no-untyped-def]
+            tail_layers.append(layer_idx)
+            return orig_tail(line_iter, layer_idx, *args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (flagged): in_e=10, out_e=9 -> offset=-1.0
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E10.0\n",
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged M83, before M82 layer)
+            ";TYPE:Outer wall\n",
+            "G1 X20 Y10 E2.0\n",
+            ";LAYER_CHANGE\n",  # layer 2 (switches to M82, then back to M83)
+            ";TYPE:Outer wall\n",
+            "M82\n",
+            "G1 X30 Y10 E20.0\n",  # must be shifted by -1.0 -> E19.00000
+            "M83\n",
+            "G1 X35 Y10 E1.0\n",
+            ";LAYER_CHANGE\n",  # layer 3 (pure M83 after last_absolute_e_layer=2)
+            ";TYPE:Outer wall\n",
+            "G1 X40 Y10 E1.5\n",
+        ]
+        stats, skip_reason = analyze_stream(lines, cfg)
+        assert skip_reason is None
+        assert [s.uses_absolute_e for s in stats] == [False, False, True, False]
+
+        out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
+        assert tail_layers == [3]
+        assert "G1 X10 Y10 E9.00000\n" in out
+        assert "G1 X20 Y10 E2.0\n" in out
+        assert "G1 X30 Y10 E19.00000\n" in out
+        assert "G1 X35 Y10 E1.0\n" in out
+        assert "G1 X40 Y10 E1.5\n" in out
+
+    def test_implicit_g91_to_g90_switch_in_tail_preserves_offset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "G91\n",  # implicit relative E (explicit_e_mode=False)
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (flagged): in_e=10, out_e=9 -> offset=-1.0
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y0 E10.0\n",
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, switches to G90 -> absolute E)
+            ";TYPE:Outer wall\n",
+            "G90\n",
+            "G1 X20 Y10 E25.0\n",  # must be shifted by -1.0 -> E24.00000
+        ]
+        stats, skip_reason = analyze_stream(lines, cfg)
+        assert skip_reason is None
+        assert [s.uses_absolute_e for s in stats] == [False, True]
+
+        out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
+        assert tail_calls == 0
+        assert "G1 X10 Y0 E9.00000\n" in out
+        assert "G1 X20 Y10 E24.00000\n" in out
+
+    def test_m83_empty_or_manual_layer_stats_disables_tail_passthrough(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E10.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X20 Y10 E1.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X30 Y10 E2.0\n",
+        ]
+
+        # Empty layer_stats safely falls back to the unflagged-layer loop.
+        out_empty = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+        assert tail_calls == 0
+        assert "G1 X10 Y10 E9.00000\n" in out_empty
+        assert "G1 X20 Y10 E1.0\n" in out_empty
+        assert "G1 X30 Y10 E2.0\n" in out_empty
+
+        # Manually constructed LayerStats default to uses_absolute_e=True.
+        manual_stats = [
+            LayerStats(
+                index=i,
+                z_height=0.2 * (i + 1),
+                layer_height=0.2,
+                solid_infill_e=0.0,
+                total_solid_e=0.0,
+                sparse_infill_e=0.0,
+                bridge_e=0.0,
+            )
+            for i in range(3)
+        ]
+        assert all(s.uses_absolute_e for s in manual_stats)
+        out_manual = list(rewrite_stream(lines, manual_stats, {0: 0.90}, cfg, "1.0.0"))
+        assert tail_calls == 0
+        assert out_manual == out_empty
 
     def test_empty_flagged_layers_tail_passthrough_preserves_sentinel_and_lines(self) -> None:
         cfg = HullGuardConfig(emit_debug_comments=False)
