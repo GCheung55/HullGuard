@@ -722,17 +722,13 @@ class TestPass1StateIsolation:
 
 
 def _force_slow_path_lines(lines: list[str]) -> list[str]:
-    """Append an inline comment to canonical G1 lines so they bypass the fast path."""
+    """Prefix canonical G1/G2/G3 lines with a leading space so they bypass the fast path."""
     out: list[str] = []
     for idx, line in enumerate(lines):
-        probe = line[1:] if idx == 0 and line.startswith("\ufeff") else line
-        if probe.startswith(("G1 ", "G1\t")) and ";" not in probe and "*" not in probe:
-            if line.endswith("\r\n"):
-                out.append(f"{line[:-2]} ; diff\r\n")
-            elif line.endswith("\n"):
-                out.append(f"{line[:-1]} ; diff\n")
-            else:
-                out.append(f"{line} ; diff")
+        has_bom = idx == 0 and line.startswith("\ufeff")
+        probe = line[1:] if has_bom else line
+        if probe.startswith(("G1 ", "G1\t", "G2 ", "G2\t", "G3 ", "G3\t")):
+            out.append(f"\ufeff {probe}" if has_bom else f" {line}")
         else:
             out.append(line)
     return out
@@ -861,16 +857,27 @@ class TestCanonicalG1FastPath:
             "G1\tX20\tY10\tE2.0\n",
             "G1 X30 Y10 F3000\n",
             "G1 \n",
+            "G1 ; comment without params\n",
+            "G2 ; arc comment without params\n",
+            "G3\t; ccw arc comment without params\n",
+            "G2 X10 Y10 I2 J0 E0.5\n",
+            "G3 X20 Y20 I0 J5 E0.5 ; arc inline comment\n",
+            "G2\tX25\tY20\tR5\tE0.5\n",
+            "G1 X55 Y10 E0.5 ; inline\n",
+            "G1 X56 Y10 E0.5 ; inline *42 ;TYPE:Outer wall\n",
         ]
         non_canonical_lines = [
             "G0 X5 Y5 F6000\n",
-            "G2 X10 Y10 I2 J0 E0.5\n",
             "g1 X35 Y10 E0.5\n",
+            "g2 X36 Y10 I1 J0 E0.5\n",
             "G01 X40 Y10 E0.5\n",
+            "G02 X41 Y10 I1 J0 E0.5\n",
+            "G03 X42 Y10 I1 J0 E0.5\n",
             "  G1 X45 Y10 E0.5\n",
             "N10 G1 X50 Y10 E0.5\n",
-            "G1 X55 Y10 E0.5 ; inline\n",
             "G1 X60 Y10 E0.5*42\n",
+            "G2 X65 Y10 I2 J0 E0.5*99 ; checksum in code\n",
+            "G1;no-space-comment\n",
         ]
         stream = [
             "M83\n",
@@ -882,7 +889,7 @@ class TestCanonicalG1FastPath:
 
         res = analyze_stream_with_header(stream, HullGuardConfig())
         assert res.skip_reason is None
-        assert res.stats[0].solid_infill_e == pytest.approx(6.5)
+        assert res.stats[0].solid_infill_e == pytest.approx(10.0)
 
         for line in canonical_lines:
             assert line not in seen_in_parse_line
@@ -1029,3 +1036,90 @@ class TestCanonicalG1FastPath:
         )
         assert no_newlines.line_ending == "\n"
         assert no_newlines.stats[0].solid_infill_e == pytest.approx(1.5)
+
+    def test_differential_arcs_and_inline_comments(self) -> None:
+        cfg = HullGuardConfig()
+        lines = [
+            "M83\n",
+            "G90\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.2\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Internal solid infill\n",
+            # Establish position at (10, 20)
+            "G1 X10 Y20 E1.0 F3000 ; start move\n",
+            # Full-circle arcs without X/Y parameters (I, J, R, lowercase)
+            "G2 I5 J0 E1.2\n",
+            "G3 j-5 E0.8 ; ccw full circle\n",
+            "G2\ti2.5\tj0\te0.5\n",
+            # Full-circle arcs with X/Y equal to current position (zero XY displacement)
+            "G2 X10 Y20 I5 J0 E1.5\n",
+            "G3 X10 Y20 R5 E0.75 ; radius arc\n",
+            "G3 X10 Y20 r2.5 E0.25\n",
+            # G2/G3 without I/J/R: zero XY displacement must NOT accumulate; non-zero MUST
+            "G2 X10 Y20 E0.9\n",
+            "G3 X10 Y20 E0.9 F3000\n",
+            "G2 X15 Y20 E1.1 F3000\n",
+            "G3 X20 Y20 E0.6\n",
+            # G1 with I/J/R and zero XY displacement must NOT be treated as an arc
+            "G1 X20 Y20 I5 J0 E0.9\n",
+            # G2/G3 without E (updates position only) and with negative E (retraction)
+            "G2 X25 Y20 I2.5 J0\n",
+            "G3 X30 Y20 I2.5 J0 E-0.5\n",
+            # Inline comments with '*' and directive-like text (must be ignored)
+            "G1 X35 Y20 E1.0 ; comment with *42 checksum-like text\n",
+            "G1 X40 Y20 E1.0 ;TYPE:Outer wall\n",
+            "G1 X45 Y20 E1.0 ;LAYER_CHANGE\n",
+            "G1 X50 Y20 E1.0 ;WIPE_START\n",
+            "G1 X55 Y20 E1.0 ; HULLGUARD_APPLIED\n",
+            "G1 X60 Y20 E1.0 ;\n",
+            "G1 X65 Y20 E1.0;no-space-before-semicolon\n",
+            # Parameterless moves with inline comments
+            "G1 ; no params\n",
+            "G2 ; no params\n",
+            "G3\t; no params\n",
+            # Checksum in code slice before inline comment (falls back to parse_line)
+            "G2 X70 Y20 I2.5 J0 E1.25*42 ; checksummed arc\n",
+            # Relative XYZ full-circle arc with explicit X0 Y0
+            "G91\n",
+            "G2 X0 Y0 I3 J0 E0.4 ; relative full circle\n",
+            "G3 X5 Y0 I2.5 J0 E0.6\n",
+        ]
+
+        fast_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+
+        assert fast_result == slow_result
+        assert fast_result.has_sentinel is False
+        assert len(fast_result.stats) == 1
+        # Expected sum: 1.0 + 1.2 + 0.8 + 0.5 + 1.5 + 0.75 + 0.25 + 1.1 + 0.6
+        #               + 1.0*7 + 1.25 + 0.4 + 0.6 = 16.95
+        assert fast_result.stats[0].solid_infill_e == pytest.approx(16.95)
+
+    @pytest.mark.parametrize(
+        "bad_line",
+        [
+            "G2 X10 Y20 Iabc J0 E1.0\n",
+            "G2 X10 Y20 Inan J0 E1.0\n",
+            "G3 X10 Y20 I0 Jinf E1.0\n",
+            "G3 X10 Y20 R-inf E1.0\n",
+            "G2 X10 Y20 I E1.0\n",
+            "G3\tX10\tY20\trbad\tE1.0\n",
+            "G1 X10 Y20 Ebad F3000 ; inline comment\n",
+            "G2 X10 Y20 I1 J0 E1.0 123 ; inline comment\n",
+        ],
+    )
+    def test_malformed_or_non_finite_arc_and_commented_lines_raise_value_error(
+        self, bad_line: str
+    ) -> None:
+        prefix = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+        ]
+        with pytest.raises(ValueError):
+            analyze_stream_with_header([*prefix, bad_line], HullGuardConfig())
+        with pytest.raises(ValueError):
+            analyze_stream_with_header(
+                _force_slow_path_lines([*prefix, bad_line]), HullGuardConfig()
+            )
