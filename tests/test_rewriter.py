@@ -1087,6 +1087,113 @@ class TestUnflaggedFastPath:
         )
         assert _shift_e_token_fast("G1 X10 E1.0\n", "G1 X10 E1.0\n", 2.5) == "G1 X10 E3.50000\n"
 
+    @pytest.mark.parametrize(
+        ("mode", "resync_mode"),
+        [
+            ("M82", "local_g92"),
+            ("M82", "offset_propagate"),
+            ("M83", "local_g92"),
+        ],
+    )
+    def test_hoisted_unflagged_loop_edge_cases_and_parse_skip(
+        self,
+        mode: str,
+        resync_mode: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        is_m82 = mode == "M82"
+        cfg = HullGuardConfig(
+            m82_resync_mode=resync_mode,  # type: ignore[arg-type]
+            solid_flow_mult=0.90,
+            emit_debug_comments=True,
+        )
+        lines = [
+            f"\ufeff{mode}\n",
+            "G90\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (unflagged, zero offset)
+            ";TYPE:Outer wall\n",
+            "G1 X10.0 Y10.0 E2.0\n",  # canonical fast path (skipped)
+            "  G1 X12.0 Y10.0 E3.0\n",  # indented non-canonical G1 with X/Y/E (skipped)
+            "  G1 F3000\n",  # indented non-canonical G1 without X/Y/E (skipped)
+            "; THUMBNAIL_BLOCK_START\n",  # breaks out of inner loop -> outer thumbnail mode
+            ";LAYER_CHANGE\n",  # fake layer change inside thumbnail must be ignored
+            "; THUMBNAIL_BLOCK_END\n",
+            "G1 X14.0 Y12.0 E4.0\n",  # re-enters hoisted inner loop (skipped)
+            ";LAYER_CHANGE\n",  # layer 1 (flagged)
+            "",  # empty line on flagged layer
+            "   \n",  # whitespace-only line on flagged layer
+            ";TYPE:Outer wall\n",
+            "G1 F2400\n",  # non-target flagged move without X/Y/E
+            ";TYPE:Internal solid infill\n",
+            f"G1 X14.0 Y12.0 E{'5.0' if is_m82 else '1.0'}\n",  # stationary at (14, 12) -> unscaled
+            f"G1 X24.0 Y12.0 E{'15.0' if is_m82 else '10.0'}\n",  # delta=10 -> scaled to 9
+            ";WIPE_START\n",
+            f"G1 X25.0 Y12.0 E{'14.5' if is_m82 else '-0.5'} E{'14.0' if is_m82 else '-0.5'}\n",
+            ";WIPE_END\n",
+            ";LAYER_CHANGE\n",  # layer 2 (unflagged; offset active in M82 offset_propagate)
+            ";TYPE:Outer wall\n",
+            f"G1 X28.0 Y12.0 E{'16.0' if is_m82 else '2.0'}\n",  # interior canonical (skipped)
+            f"G1 X30.0 Y12.0 E{'18.0' if is_m82 else '4.0'}\n",  # trailing E before fallback
+            "  G0 Y13.0\n",  # indented non-canonical G0 without X or E (skipped)
+            "  G0 X32.0\n",  # indented non-canonical G0 without Y or E (skipped)
+            f"  G1 X35.0 Y15.0 E{'20.0' if is_m82 else '2.0'} E{'21.0' if is_m82 else '2.0'}\n",
+            "M106 S128\n",  # non-modal command (skipped)
+            "G91\n",  # modal switch breaks out of inner loop
+            f"G1 X2.0 Y0.0 E{'22.0' if is_m82 else '1.0'}\n",
+            "G90\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 3 (flagged)
+            ";TYPE:Internal solid infill\n",
+            "G1 X37.0 Y15.0 E2.0\n",  # stationary at (37, 15) -> unscaled
+            f"G1 X47.0 Y15.0 E{'12.0' if is_m82 else '10.0'}\n",  # delta=10 -> scaled to 9
+        ]
+
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {1: 0.90, 3: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert out[0] == f"{mode}\n"
+        assert counters.moves_flow_scaled == 2
+        debug_lines = [ln for ln in out if ln.startswith("; HULLGUARD_DEBUG ")]
+        assert len(debug_lines) == 4
+        assert "; HULLGUARD_DEBUG layer=0 flagged=0 solid_e=0.000 mult=1.000\n" in debug_lines
+        assert "; HULLGUARD_DEBUG layer=1 flagged=1 solid_e=0.000 mult=0.900\n" in debug_lines
+        assert "; HULLGUARD_DEBUG layer=2 flagged=0 solid_e=0.000 mult=1.000\n" in debug_lines
+        assert "; HULLGUARD_DEBUG layer=3 flagged=1 solid_e=0.000 mult=0.900\n" in debug_lines
+
+        # Interior unflagged canonical, indented non-canonical, and non-modal lines skip parse_line
+        for skipped in (lines[5], lines[6], lines[7], lines[25], lines[30]):
+            assert skipped not in parsed_lines
+
+        if is_m82 and resync_mode == "offset_propagate":
+            assert counters.g92_resyncs_emitted == 0
+            assert "G1 X28.0 Y12.0 E15.00000\n" in out
+            assert "G1 X30.0 Y12.0 E17.00000\n" in out
+            # Duplicate-E indented G1 fell back to parse_line and shifted last E (21 - 1 = 20)
+            assert lines[29] in parsed_lines
+            assert "  G1 X35.0 Y15.0 E20.00000 E21.0\n" in out
+        elif is_m82:
+            assert counters.g92_resyncs_emitted == 1
+            assert "G1 X30.0 Y12.0 E18.0\n" in out
+        else:
+            assert counters.g92_resyncs_emitted == 0
+            assert "G1 X30.0 Y12.0 E4.0\n" in out
+
+        # Layer 3 stationary check proves lazy X/Y/E flushed accurately across thumbnail + G91/G90
+        assert "G1 X37.0 Y15.0 E2.0\n" in out
+        assert "G1 X47.0 Y15.0 E11.00000\n" in out if is_m82 else "G1 X47.0 Y15.0 E9.00000\n" in out
+
 
 class TestPass1Pass2Equivalence:
     def test_m82_g90_g91_g92_arcs_wipes_and_prelayer_moves_equivalence(self) -> None:
