@@ -888,3 +888,144 @@ class TestCanonicalG1FastPath:
             assert line not in seen_in_parse_line
         for line in non_canonical_lines:
             assert line in seen_in_parse_line
+
+    def test_differential_unrolled_4tok_3tok_and_modal_transitions(self) -> None:
+        cfg = HullGuardConfig()
+        lines = [
+            "M82\n",
+            "G90\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.2\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Outer wall\n",
+            # Untracked 4-token moves with repeated and changing F tokens
+            "G1 X10.0 Y10.0 E1.0 F3000\n",
+            "G1 X20.0 Y10.0 E2.0 F3000\n",
+            "G1 X20.0 Y20.0 E3.0 F4200\n",
+            # Untracked 3-token move
+            "G1 X25.0 Y20.0 E3.5\n",
+            ";TYPE:Internal solid infill\n",
+            # Tracked 4-token moves with repeated F, changing F, and zero-displacement move
+            "G1 X35.0 Y20.0 E4.5 F4200\n",
+            "G1 X45.0 Y20.0 E5.5 F4200\n",
+            "G1 X45.0 Y20.0 E6.0 F4200\n",
+            "G1 X55.0 Y25.0 E7.25 F3600\n",
+            # Tracked 3-token moves
+            "G1 X65.0 Y25.0 E8.25\n",
+            "G1 X65.0 Y25.0 E8.5\n",
+            # Slow-path G0 and G2 interleaved with fast-path moves
+            "G0 X70.0 Y25.0 F6000\n",
+            "G1 X80.0 Y25.0 E9.5 F3600\n",
+            "G2 X85.0 Y30.0 I0.0 J5.0 E10.0\n",
+            "G1 X90.0 Y30.0 E10.75 F3600\n",
+            # Fallback canonical G1 with unchanged X and changed Y in absolute mode
+            "G1 Y35.0 X90.0 E11.5 F3600\n",
+            # G92 E/X/Y reset followed by fast-path moves
+            "G92 E0.0\n",
+            "G1 X95.0 Y35.0 E1.25 F3600\n",
+            "G92 X0.0 Y0.0\n",
+            "G1 X0.0 Y0.0 E2.0 F3600\n",
+            "G1 X5.0 Y0.0 E2.75\n",
+            # Wipe block with 4-token and 3-token moves (must still update cur_x/cur_y/in_e)
+            ";WIPE_START\n",
+            "G1 X7.0 Y0.0 E3.0 F3600\n",
+            "G1 X8.0 Y0.0 E3.1\n",
+            ";WIPE_END\n",
+            "G1 X12.0 Y0.0 E4.1 F3600\n",
+            # Switch to relative XYZ (G91) + relative E (M83) and back (G90 + M82)
+            "G91\n",
+            "M83\n",
+            "G1 X5.0 Y0.0 E0.9 F3600\n",
+            "G1 X0.0 Y0.0 E0.5 F3600\n",
+            "G1 X0.0 Y4.0 E0.75\n",
+            "G1 X2.0 Y0.0 E0.4 ; slow-path relative\n",
+            "G90\n",
+            "M82\n",
+            "G92 E10.0\n",
+            "G1 X20.0 Y4.0 E11.2 F3600\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.4\n",
+            ";HEIGHT:0.2\n",
+            "M83\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X30.0 Y4.0 E1.5 F3600\n",
+            "G1 X40.0 Y4.0 E1.25\n",
+        ]
+
+        fast_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+
+        assert fast_result == slow_result
+        assert len(fast_result.stats) == 2
+
+    @pytest.mark.parametrize(
+        "bad_g1",
+        [
+            # 4-token X Y E F malformed / non-finite tokens (after a cached valid F3000)
+            "G1 X10 Y20 E1.0 Fbad\n",
+            "G1 X10 Y20 E1.0 Fnan\n",
+            "G1 X10 Y20 E1.0 Finf\n",
+            "G1 X10 Y20 E1.0 F-inf\n",
+            "G1 X10 Y20 E1.0 F\n",
+            "G1 X10 Y20 Enan F3000\n",
+            "G1 X10 Y20 Einf F3000\n",
+            "G1 X10 Y20 Ebad F3000\n",
+            "G1 Xnan Y20 E1.0 F3000\n",
+            "G1 X10 Yinf E1.0 F3000\n",
+            # 3-token X Y E malformed / non-finite tokens
+            "G1 X10 Y20 Eabc\n",
+            "G1 X10 Y20 Enan\n",
+            "G1 X10 Y20 Einf\n",
+            "G1 X10 Y20 E-inf\n",
+            "G1 X10 Y20 E\n",
+            "G1 Xnan Y20 E1.0\n",
+            "G1 X10 Y-inf E1.0\n",
+        ],
+    )
+    def test_unrolled_4tok_and_3tok_invalid_after_cached_f_raises_value_error(
+        self, bad_g1: str
+    ) -> None:
+        prefix = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X1.0 Y1.0 E0.5 F3000\n",
+            "G1 X2.0 Y1.0 E0.5 F3000\n",
+        ]
+        with pytest.raises(ValueError):
+            analyze_stream_with_header([*prefix, bad_g1], HullGuardConfig())
+        with pytest.raises(ValueError):
+            analyze_stream_with_header(_force_slow_path_lines([*prefix, bad_g1]), HullGuardConfig())
+
+    def test_hoisted_bom_and_line_ending_edge_cases(self) -> None:
+        cfg = HullGuardConfig()
+
+        # Empty stream defaults to LF with no stats
+        empty = analyze_stream_with_header([], cfg)
+        assert empty.stats == []
+        assert empty.skip_reason is None
+        assert empty.has_sentinel is False
+        assert empty.line_ending == "\n"
+
+        # First line lacks newline, second line establishes CRLF
+        late_crlf = analyze_stream_with_header(
+            [
+                "\ufeff; header without newline",
+                "M83\r\n",
+                ";LAYER_CHANGE\r\n",
+                ";TYPE:Internal solid infill\r\n",
+                "G1 X10 Y0 E1.0 F3000\r\n",
+            ],
+            cfg,
+        )
+        assert late_crlf.line_ending == "\r\n"
+        assert len(late_crlf.stats) == 1
+        assert late_crlf.stats[0].solid_infill_e == pytest.approx(1.0)
+
+        # Stream with no newlines at all defaults to LF
+        no_newlines = analyze_stream_with_header(
+            ["M83", ";LAYER_CHANGE", ";TYPE:Internal solid infill", "G1 X10 Y0 E1.5 F3000"],
+            cfg,
+        )
+        assert no_newlines.line_ending == "\n"
+        assert no_newlines.stats[0].solid_infill_e == pytest.approx(1.5)
