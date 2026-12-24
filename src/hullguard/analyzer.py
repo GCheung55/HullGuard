@@ -22,7 +22,9 @@ _BRIDGE_TYPES: frozenset[str] = frozenset({"bridge", "internal bridge"})
 _INTERNAL_BRIDGE_TYPE: str = "internal bridge"
 _SPARSE_TYPE: str = "sparse infill"
 _TOP_SURFACE_TYPE: str = "top surface"
-_FAST_AXES: frozenset[str] = frozenset("XYEFZxyefz")
+_FAST_MOTION_PREFIXES: tuple[str, ...] = ("G1 ", "G1\t", "G2 ", "G2\t", "G3 ", "G3\t")
+_FAST_AXES: frozenset[str] = frozenset("XYEFZIJRxyefzijr")
+_ARC_AXES: frozenset[str] = frozenset("IJRijr")
 
 _BINARY_SKIP_REASON = "Binary G-code (.bgcode) is unsupported"
 _SENTINEL_SKIP_REASON = "Already processed by HullGuard"
@@ -108,7 +110,9 @@ def analyze_stream_with_header(
     _float = float
     _inf = math.inf
     _neg_inf = -math.inf
+    _fast_motion_prefixes = _FAST_MOTION_PREFIXES
     _fast_axes = _FAST_AXES
+    _arc_axes = _ARC_AXES
     _relative_mode = ExtrusionMode.RELATIVE
     last_f_tok = ""
 
@@ -147,131 +151,149 @@ def analyze_stream_with_header(
                 in_thumbnail = False
             continue
 
-        if raw_line.startswith(("G1 ", "G1\t")) and ";" not in raw_line and "*" not in raw_line:
-            parts = raw_line[3:].split()
-            n_parts = len(parts)
-            parsed_fast = False
-            if (
-                n_parts == 4
-                and parts[0][0] == "X"
-                and parts[1][0] == "Y"
-                and parts[2][0] == "E"
-                and parts[3][0] == "F"
-            ):
-                t0, t1, t2, t3 = parts
-                try:
-                    xv = _float(t0[1:])
-                    yv = _float(t1[1:])
-                    ev = _float(t2[1:])
-                    if _neg_inf < xv < _inf and _neg_inf < yv < _inf and _neg_inf < ev < _inf:
-                        if t3 == last_f_tok:
-                            parsed_fast = True
-                        else:
-                            fv = _float(t3[1:])
-                            if _neg_inf < fv < _inf:
-                                last_f_tok = t3
-                                parsed_fast = True
-                except ValueError:
-                    pass
-            elif n_parts == 3 and parts[0][0] == "X" and parts[1][0] == "Y" and parts[2][0] == "E":
-                t0, t1, t2 = parts
-                try:
-                    xv = _float(t0[1:])
-                    yv = _float(t1[1:])
-                    ev = _float(t2[1:])
-                    if _neg_inf < xv < _inf and _neg_inf < yv < _inf and _neg_inf < ev < _inf:
-                        parsed_fast = True
-                except ValueError:
-                    pass
-
-            if parsed_fast:
-                if xyz_relative:
-                    has_xy_disp = xv != 0.0 or yv != 0.0
-                    cur_x = (0.0 if cur_x is None else cur_x) + xv
-                    cur_y = (0.0 if cur_y is None else cur_y) + yv
-                else:
-                    has_xy_disp = xv != cur_x or yv != cur_y
-                    cur_x = xv
-                    cur_y = yv
-                if is_relative_e:
-                    delta_e = ev
-                    in_e += ev
-                else:
-                    delta_e = ev - in_e
-                    in_e = ev
-            else:
-                x_val: float | None = None
-                y_val: float | None = None
-                e_val: float | None = None
-                for tok in parts:
-                    if len(tok) < 2:
-                        raise ValueError(
-                            f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
-                        )
-                    axis = tok[0]
-                    if axis not in _fast_axes and not axis.isalpha():
-                        raise ValueError(
-                            f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
-                        )
+        if raw_line.startswith(_fast_motion_prefixes):
+            semi_idx = raw_line.find(";")
+            code_slice = raw_line[3:semi_idx] if semi_idx >= 0 else raw_line[3:]
+            if "*" not in code_slice:
+                is_arc_cmd = raw_line[1] != "1"
+                parts = code_slice.split()
+                n_parts = len(parts)
+                parsed_fast = False
+                has_arc_param = False
+                if (
+                    n_parts == 4
+                    and parts[0][0] == "X"
+                    and parts[1][0] == "Y"
+                    and parts[2][0] == "E"
+                    and parts[3][0] == "F"
+                ):
+                    t0, t1, t2, t3 = parts
                     try:
-                        val = _float(tok[1:])
-                    except ValueError as exc:
-                        raise ValueError(
-                            f"Malformed numeric value in token {tok!r} in line: {raw_line!r}"
-                        ) from exc
-                    if not (_neg_inf < val < _inf):
-                        raise ValueError(
-                            f"Non-finite numeric value in token {tok!r} in line: {raw_line!r}"
+                        xv = _float(t0[1:])
+                        yv = _float(t1[1:])
+                        ev = _float(t2[1:])
+                        if _neg_inf < xv < _inf and _neg_inf < yv < _inf and _neg_inf < ev < _inf:
+                            if t3 == last_f_tok:
+                                parsed_fast = True
+                            else:
+                                fv = _float(t3[1:])
+                                if _neg_inf < fv < _inf:
+                                    last_f_tok = t3
+                                    parsed_fast = True
+                    except ValueError:
+                        pass
+                elif (
+                    n_parts == 3
+                    and parts[0][0] == "X"
+                    and parts[1][0] == "Y"
+                    and parts[2][0] == "E"
+                ):
+                    t0, t1, t2 = parts
+                    try:
+                        xv = _float(t0[1:])
+                        yv = _float(t1[1:])
+                        ev = _float(t2[1:])
+                        if _neg_inf < xv < _inf and _neg_inf < yv < _inf and _neg_inf < ev < _inf:
+                            parsed_fast = True
+                    except ValueError:
+                        pass
+
+                if parsed_fast:
+                    if xyz_relative:
+                        has_xy_disp = xv != 0.0 or yv != 0.0
+                        cur_x = (0.0 if cur_x is None else cur_x) + xv
+                        cur_y = (0.0 if cur_y is None else cur_y) + yv
+                    else:
+                        has_xy_disp = xv != cur_x or yv != cur_y
+                        cur_x = xv
+                        cur_y = yv
+                    if is_relative_e:
+                        delta_e = ev
+                        in_e += ev
+                    else:
+                        delta_e = ev - in_e
+                        in_e = ev
+                else:
+                    x_val: float | None = None
+                    y_val: float | None = None
+                    e_val: float | None = None
+                    for tok in parts:
+                        if len(tok) < 2:
+                            raise ValueError(
+                                f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
+                            )
+                        axis = tok[0]
+                        if axis not in _fast_axes and not axis.isalpha():
+                            raise ValueError(
+                                f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
+                            )
+                        try:
+                            val = _float(tok[1:])
+                        except ValueError as exc:
+                            raise ValueError(
+                                f"Malformed numeric value in token {tok!r} in line: {raw_line!r}"
+                            ) from exc
+                        if not (_neg_inf < val < _inf):
+                            raise ValueError(
+                                f"Non-finite numeric value in token {tok!r} in line: {raw_line!r}"
+                            )
+                        if axis in ("X", "x"):
+                            x_val = val
+                        elif axis in ("Y", "y"):
+                            y_val = val
+                        elif axis in ("E", "e"):
+                            e_val = val
+                        elif axis in _arc_axes:
+                            has_arc_param = True
+
+                    if xyz_relative:
+                        has_xy_disp = (x_val is not None and x_val != 0.0) or (
+                            y_val is not None and y_val != 0.0
                         )
-                    if axis in ("X", "x"):
-                        x_val = val
-                    elif axis in ("Y", "y"):
-                        y_val = val
-                    elif axis in ("E", "e"):
-                        e_val = val
+                        if x_val is not None:
+                            cur_x = (cur_x if cur_x is not None else 0.0) + x_val
+                        if y_val is not None:
+                            cur_y = (cur_y if cur_y is not None else 0.0) + y_val
+                    else:
+                        has_xy_disp = False
+                        if x_val is not None:
+                            if cur_x is None or x_val != cur_x:
+                                has_xy_disp = True
+                            cur_x = x_val
+                        if y_val is not None:
+                            if not has_xy_disp and (cur_y is None or y_val != cur_y):
+                                has_xy_disp = True
+                            cur_y = y_val
 
-                if xyz_relative:
-                    has_xy_disp = (x_val is not None and x_val != 0.0) or (
-                        y_val is not None and y_val != 0.0
-                    )
-                    if x_val is not None:
-                        cur_x = (cur_x if cur_x is not None else 0.0) + x_val
-                    if y_val is not None:
-                        cur_y = (cur_y if cur_y is not None else 0.0) + y_val
-                else:
-                    has_xy_disp = False
-                    if x_val is not None:
-                        if cur_x is None or x_val != cur_x:
-                            has_xy_disp = True
-                        cur_x = x_val
-                    if y_val is not None:
-                        if not has_xy_disp and (cur_y is None or y_val != cur_y):
-                            has_xy_disp = True
-                        cur_y = y_val
+                    if e_val is None:
+                        continue
+                    if is_relative_e:
+                        delta_e = e_val
+                        in_e += e_val
+                    else:
+                        delta_e = e_val - in_e
+                        in_e = e_val
 
-                if e_val is None:
-                    continue
-                if is_relative_e:
-                    delta_e = e_val
-                    in_e += e_val
-                else:
-                    delta_e = e_val - in_e
-                    in_e = e_val
-
-            if can_accumulate and current_layer is not None and delta_e > 0.0 and has_xy_disp:
-                if is_solid_infill:
-                    current_layer.solid_infill_e += delta_e
-                if is_total_solid:
-                    current_layer.total_solid_e += delta_e
-                if is_sparse:
-                    current_layer.sparse_infill_e += delta_e
-                if is_bridge:
-                    current_layer.bridge_e += delta_e
-                if is_internal_bridge:
-                    current_layer.internal_bridge_e += delta_e
-                if is_top_surface:
-                    current_layer.top_surface_e += delta_e
-            continue
+                is_arc = is_arc_cmd and has_arc_param
+                if (
+                    can_accumulate
+                    and current_layer is not None
+                    and delta_e > 0.0
+                    and (is_arc or has_xy_disp)
+                ):
+                    if is_solid_infill:
+                        current_layer.solid_infill_e += delta_e
+                    if is_total_solid:
+                        current_layer.total_solid_e += delta_e
+                    if is_sparse:
+                        current_layer.sparse_infill_e += delta_e
+                    if is_bridge:
+                        current_layer.bridge_e += delta_e
+                    if is_internal_bridge:
+                        current_layer.internal_bridge_e += delta_e
+                    if is_top_surface:
+                        current_layer.top_surface_e += delta_e
+                continue
 
         if (
             raw_line
