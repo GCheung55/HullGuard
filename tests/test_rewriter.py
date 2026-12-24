@@ -1180,3 +1180,245 @@ class TestPass1Pass2Equivalence:
         new_stats, new_reason = analyze_stream(out, cfg)
         assert new_reason is None
         assert new_stats[0].solid_infill_e == pytest.approx(20.0 * 0.85, abs=1e-4)
+
+
+class TestFlaggedLayerFastPath:
+    @pytest.mark.parametrize(
+        ("mode", "resync_mode", "line_ending"),
+        [
+            ("M82", "local_g92", "\n"),
+            ("M82", "offset_propagate", "\n"),
+            ("M82", "local_g92", "\r\n"),
+            ("M83", "local_g92", "\n"),
+            ("M83", "local_g92", "\r\n"),
+        ],
+    )
+    def test_flagged_layer_equivalence_against_slow_path_reference(
+        self,
+        mode: str,
+        resync_mode: str,
+        line_ending: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        nl = line_ending
+        is_m82 = mode == "M82"
+        cfg = HullGuardConfig(
+            m82_resync_mode=resync_mode,  # type: ignore[arg-type]
+            solid_flow_mult=0.90,
+            emit_debug_comments=True,
+        )
+        lines = [
+            f"; HEADER_BLOCK_END{nl}",
+            f"{mode}{nl}",
+            f"G90{nl}",
+            f"G92 E0{nl}",
+            f";LAYER_CHANGE{nl}",
+            f";TYPE:Outer wall{nl}",
+            f"G1 X10.0 Y10.0 E2.0 F1800{nl}",
+            f";LAYER_CHANGE{nl}",  # Layer 1: flagged (mult=0.90)
+            f";TYPE:Outer wall{nl}",  # Non-target on flagged layer
+            f"G1 X15.0 Y10.0 E{'4.0' if is_m82 else '2.0'}{nl}",
+            f"G1 X20.0 Y10.0 E{'6.0' if is_m82 else '2.0'} ; wall comment{nl}",
+            f";TYPE:Internal solid infill{nl}",  # Target feature starts
+            f"M106 S255{nl}",  # Non-motion non-modal command inside target
+            f"G0 X20.0 Y10.0{nl}",  # G0 travel without E -> slow path fallback
+            f"G1 X20.0 Y10.0 E{'8.0' if is_m82 else '2.0'}{nl}",  # Zero XY disp -> scale=1.0
+            f"G1  X30.0  Y10.0  E{'18.0' if is_m82 else '10.0'} ; solid move{nl}",  # Scaled!
+            f"G1 E{'17.2' if is_m82 else '-0.8'} F2400 ; retract{nl}",  # Retraction -> scale=1.0
+            f"G1 E{'18.0' if is_m82 else '0.8'} F2400 ; unretract{nl}",  # E-only -> scale=1.0
+            f"G1 X30.0 Y10.0 E{'19.0' if is_m82 else '1.0'}{nl}",  # Zero XY disp with offset active
+            f";WIPE_START{nl}",  # Wipe inside target (no G92 flush in local_g92!)
+            f"G1 X31.0 Y10.0 E{'18.7' if is_m82 else '-0.3'}{nl}",  # Shifted in M82, untouched M83
+            f"G1 X32.0 Y10.0 E{'18.5' if is_m82 else '-0.2'}{nl}",
+            f";WIPE_END{nl}",  # Resumes target after flushing lazy wipe state
+            f"G1 X32.0 Y10.0 E{'19.0' if is_m82 else '0.5'}{nl}",  # Zero XY disp after wipe!
+            f"  G1 X42.0 Y10.0 e{'29.0' if is_m82 else '10.0'}{nl}",  # Leading spaces + lowercase e
+            f"G2 X52.0 Y10.0 I5.0 J0.0 E{'34.0' if is_m82 else '5.0'}{nl}",  # Arc fallback
+            f"G1 X62.0 Y10.0 E{'44.0' if is_m82 else '10.0'}*42 ; csum{nl}",  # Checksum fallback
+            f"G1\tX72.0\tY10.0\tE{'54.0' if is_m82 else '10.0'}{nl}",  # Tab fallback
+            f"G91{nl}",  # Relative XYZ disables fast path
+            f"G1 X5.0 Y0.0 E{'59.0' if is_m82 else '5.0'}{nl}",
+            f"G90{nl}",  # Absolute XYZ re-enables fast path
+            f"G92 E0{nl}",  # Reset E inside flagged layer
+            f"G1 X80.0 Y10.0 E10.0{nl}",  # Scaled after G92
+            f";TYPE:Top surface{nl}",  # Non-target flushes local_g92
+            f"G1 X90.0 Y10.0 E{'15.0' if is_m82 else '5.0'}{nl}",
+            f";LAYER_CHANGE{nl}",  # Layer 2: flagged with mult=1.0 (no-op mult)
+            f";TYPE:Internal solid infill{nl}",
+            f"G1 X95.0 Y10.0 E{'20.0' if is_m82 else '5.0'}",  # No trailing newline
+        ]
+
+        fast_counters = RewriteCounters()
+        fast_out = list(
+            rewrite_stream(
+                lines,
+                [],
+                {1: 0.90, 2: 1.0},
+                cfg,
+                "1.0.0",
+                line_ending=line_ending,
+                counters=fast_counters,
+            )
+        )
+
+        # Force fallback to slow path for target G1 moves and verify byte-for-byte identity
+        monkeypatch.setattr(rewriter_mod, "_rewrite_target_g1_fast", lambda *_a, **_kw: None)
+        slow_counters = RewriteCounters()
+        slow_out = list(
+            rewrite_stream(
+                lines,
+                [],
+                {1: 0.90, 2: 1.0},
+                cfg,
+                "1.0.0",
+                line_ending=line_ending,
+                counters=slow_counters,
+            )
+        )
+
+        assert fast_out == slow_out
+        assert fast_counters == slow_counters
+        assert fast_counters.moves_flow_scaled == 7
+        if is_m82 and resync_mode == "local_g92":
+            assert fast_counters.g92_resyncs_emitted == 1
+        else:
+            assert fast_counters.g92_resyncs_emitted == 0
+
+    @pytest.mark.parametrize("mode", ["M82", "M83"])
+    def test_flagged_layer_skips_parse_line_and_regex_replace_on_canonical_moves(
+        self,
+        mode: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        regex_replace_calls: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+        orig_replace = rewriter_mod._replace_param_token
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        def spy_replace(code: str, letter: str, formatted_val: str) -> str:
+            regex_replace_calls.append(code)
+            return orig_replace(code, letter, formatted_val)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+        monkeypatch.setattr(rewriter_mod, "_replace_param_token", spy_replace)
+
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        is_m82 = mode == "M82"
+        lines = [
+            f"{mode}\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X10.0 Y10.0 E2.0\n",  # Non-target fast path (not parsed)
+            f"G1 X15.0 Y10.0 E{'4.0' if is_m82 else '2.0'}\n",  # Flushed at ;TYPE comment
+            ";TYPE:Internal solid infill\n",
+            f"G1 X25.0 Y10.0 E{'14.0' if is_m82 else '10.0'}\n",  # Target fast path
+            f"G1 X35.0 Y10.0 E{'24.0' if is_m82 else '10.0'}\n",  # Target fast path
+            "G1 X40.0 Y10.0\n",  # Target travel without E -> fast path
+            "M106 S200\n",  # Non-modal command inside target -> fast path
+            ";WIPE_START\n",
+            f"G1 X41.0 Y10.0 E{'23.5' if is_m82 else '-0.5'}\n",  # Wipe interior fast path
+            f"G1 X42.0 Y10.0 E{'23.0' if is_m82 else '-0.5'}\n",  # Wipe last (flushed at WIPE_END)
+            ";WIPE_END\n",
+            f"G1 X52.0 Y10.0 E{'33.0' if is_m82 else '10.0'}\n",  # Post-wipe target fast path
+            ";TYPE:Top surface\n",
+            f"G1 X60.0 Y10.0 E{'36.0' if is_m82 else '3.0'}\n",  # Post-resync non-target fast path
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert counters.moves_flow_scaled == 3
+        assert regex_replace_calls == []
+        # Interior non-target, target G1, travel, M106, wipe interior, post-wipe, and post-resync
+        # moves all bypassed parse_line completely
+        for skipped in (
+            lines[4],
+            lines[7],
+            lines[8],
+            lines[9],
+            lines[10],
+            lines[12],
+            lines[15],
+            lines[17],
+        ):
+            assert skipped not in parsed_lines
+        if is_m82:
+            assert "G1 X25.0 Y10.0 E13.00000\n" in out
+            assert "G1 X35.0 Y10.0 E22.00000\n" in out
+            assert "G1 X41.0 Y10.0 E21.50000\n" in out
+            assert "G1 X52.0 Y10.0 E30.00000\n" in out
+            assert "G92 E33.00000\n" in out
+        else:
+            assert "G1 X25.0 Y10.0 E9.00000\n" in out
+            assert "G1 X35.0 Y10.0 E9.00000\n" in out
+            assert "G1 X52.0 Y10.0 E9.00000\n" in out
+
+    @pytest.mark.parametrize(
+        "bad_line",
+        [
+            "G1 X20 Y10 E\n",
+            "G1 123 Y10 E10.0\n",
+            "G1 X20 Y10 Efoo\n",
+            "G1 X20 Y10 Einf\n",
+            "G1 X20 Y10 Enan\n",
+            "G1 X20 Ybad E10.0\n",
+        ],
+    )
+    def test_target_g1_fast_path_malformed_tokens_raise_value_error(self, bad_line: str) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            bad_line,
+        ]
+        with pytest.raises(ValueError):
+            list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+
+    def test_rewrite_target_g1_fast_direct_edge_cases(self) -> None:
+        from hullguard.models import ExtrusionMode, RewriteState
+        from hullguard.rewriter import _rewrite_target_g1_fast
+
+        # Duplicate X, Y, E return None without mutating state
+        for dup_line in (
+            "G1 X10 X20 E5.0\n",
+            "G1 Y10 Y20 E5.0\n",
+            "G1 X10 Y10 E1.0 E2.0\n",
+        ):
+            st = RewriteState(extrusion_mode=ExtrusionMode.RELATIVE, cur_x=0.0, cur_y=0.0)
+            assert _rewrite_target_g1_fast(dup_line, 2, st, 0.90, True, None) is None
+            assert st.cur_x == 0.0
+            assert st.cur_y == 0.0
+            assert st.in_e == 0.0
+            assert st.out_e == 0.0
+
+        # M83 negative-zero / tiny positive normalization with counters=None
+        st_rel = RewriteState(extrusion_mode=ExtrusionMode.RELATIVE, cur_x=0.0, cur_y=0.0)
+        assert (
+            _rewrite_target_g1_fast("G1 X10 Y0 E1e-11\n", 2, st_rel, 0.90, False, None)
+            == "G1 X10 Y0 E0.00000\n"
+        )
+
+        # M82 negative-zero normalization with counters=None and CRLF ending
+        st_abs = RewriteState(
+            extrusion_mode=ExtrusionMode.ABSOLUTE,
+            cur_x=0.0,
+            cur_y=0.0,
+            in_e=0.0,
+            out_e=-1.0,
+        )
+        assert (
+            _rewrite_target_g1_fast("G1 X10 Y0 E1.0\r\n", 2, st_abs, 1.0, True, None)
+            == "G1 X10 Y0 E0.00000\r\n"
+        )
+        assert st_abs.needs_m82_resync is True

@@ -206,6 +206,126 @@ def _shift_e_token_fast(
     return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[end:]}"
 
 
+def _rewrite_target_g1_fast(
+    raw_line: str,
+    start_idx: int,
+    state: RewriteState,
+    layer_mult: float,
+    local_g92_mode: bool,
+    counters: RewriteCounters | None,
+) -> str | None:
+    """Fast-path rewrite for a canonical ``G1`` move inside a target feature on a flagged layer.
+
+    Scans the code segment once without regex or token-list allocation, validates all numeric
+    parameters, updates ``state`` and ``counters`` with exact ``apply_motion`` semantics, and
+    splices the formatted ``E`` value directly into ``raw_line``. Returns ``None`` to fall back
+    to ``parse_line`` on checksums, tabs, duplicate ``X``/``Y``/``E`` tokens, or malformed or
+    non-finite parameters (leaving ``state`` unmodified).
+    """
+    semi_idx = raw_line.find(";")
+    code_end = semi_idx if semi_idx >= 0 else len(raw_line)
+    if semi_idx < 0 and code_end > 0 and raw_line[code_end - 1] == "\n":
+        code_end -= 1
+        if code_end > 0 and raw_line[code_end - 1] == "\r":
+            code_end -= 1
+
+    code_part = raw_line[:code_end]
+    if "*" in code_part or "\t" in code_part:
+        return None
+
+    x_val: float | None = None
+    y_val: float | None = None
+    e_val: float | None = None
+    e_start = -1
+    e_end = -1
+
+    idx = start_idx + 1
+    while idx < code_end:
+        if raw_line[idx] == " ":
+            idx += 1
+            continue
+        tok_start = idx
+        next_space = raw_line.find(" ", idx, code_end)
+        if next_space < 0:
+            tok_end = code_end
+            idx = code_end
+        else:
+            tok_end = next_space
+            idx = next_space + 1
+
+        if tok_end - tok_start < 2:
+            return None
+        letter = raw_line[tok_start]
+        try:
+            val = float(raw_line[tok_start + 1 : tok_end])
+        except ValueError:
+            return None
+        if not (-_INF < val < _INF):
+            return None
+
+        if letter == "X" or letter == "x":
+            if x_val is not None:
+                return None
+            x_val = val
+        elif letter == "Y" or letter == "y":
+            if y_val is not None:
+                return None
+            y_val = val
+        elif letter == "E" or letter == "e":
+            if e_val is not None:
+                return None
+            e_val = val
+            e_start = tok_start
+            e_end = tok_end
+        elif not letter.isalpha():
+            return None
+
+    has_xy_disp = (x_val is not None and (state.cur_x is None or x_val != state.cur_x)) or (
+        y_val is not None and (state.cur_y is None or y_val != state.cur_y)
+    )
+    if x_val is not None:
+        state.cur_x = x_val
+    if y_val is not None:
+        state.cur_y = y_val
+
+    if e_val is None:
+        return raw_line
+
+    if state.extrusion_mode is ExtrusionMode.RELATIVE:
+        state.in_e += e_val
+        if e_val > 0.0 and has_xy_disp and layer_mult != 1.0:
+            if counters is not None:
+                counters.moves_flow_scaled += 1
+            new_delta = e_val * layer_mult
+            state.out_e += new_delta
+            emitted_e = 0.0 if -1e-9 < new_delta < 1e-9 else new_delta
+            return f"{raw_line[:e_start]}E{emitted_e:.5f}{raw_line[e_end:]}"
+        state.out_e += e_val
+        return raw_line
+
+    delta_e = e_val - state.in_e
+    state.in_e = e_val
+    if delta_e > 0.0 and has_xy_disp and layer_mult != 1.0:
+        if counters is not None:
+            counters.moves_flow_scaled += 1
+        new_delta = delta_e * layer_mult
+        scaled = True
+    else:
+        new_delta = delta_e
+        scaled = False
+
+    out_e = state.out_e + new_delta
+    state.out_e = out_e
+    drift = out_e - e_val
+    has_drift = drift > 1e-6 or drift < -1e-6
+    if local_g92_mode and has_drift:
+        state.needs_m82_resync = True
+    if scaled or has_drift:
+        emitted_e = 0.0 if -1e-9 < out_e < 1e-9 else out_e
+        return f"{raw_line[:e_start]}E{emitted_e:.5f}{raw_line[e_end:]}"
+    return raw_line
+
+
 def _should_flush_local_g92(
     parsed: ParsedLine,
     state: RewriteState,
@@ -254,6 +374,8 @@ def rewrite_stream(
     )
     max_flagged_layer = max(flagged_map, default=-1)
     current_layer_mult: float | None = None
+    target_mult: float | None = None
+    local_g92_mode = cfg.m82_resync_mode == "local_g92"
     last_x_line: str | None = None
     last_y_line: str | None = None
     last_e_line: str | None = None
@@ -293,12 +415,7 @@ def rewrite_stream(
         else:
             first_ch = ""
 
-        if (
-            layer_idx >= 0
-            and current_layer_mult is None
-            and not state.needs_m82_resync
-            and not state.xyz_relative
-        ):
+        if layer_idx >= 0 and not state.xyz_relative:
             if not raw_line:
                 yield raw_line
                 continue
@@ -312,33 +429,53 @@ def rewrite_stream(
                     continue
                 c0 = stripped[0]
             if c0 == ";":
-                if _is_layer_change_comment(stripped):
-                    layer_idx += 1
-                    machine.on_layer_change()
-                    current_layer_mult = flagged_map.get(layer_idx)
-                    if current_layer_mult is not None:
-                        _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line)
-                        last_x_line = None
-                        last_y_line = None
-                        last_e_line = None
+                if current_layer_mult is None:
+                    if _is_layer_change_comment(stripped):
+                        layer_idx += 1
+                        machine.on_layer_change()
+                        current_layer_mult = flagged_map.get(layer_idx)
+                        target_mult = None
+                        if current_layer_mult is not None:
+                            _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line)
+                            last_x_line = None
+                            last_y_line = None
+                            last_e_line = None
+                        yield raw_line
+                        if cfg.emit_debug_comments:
+                            flagged_bit = 1 if current_layer_mult is not None else 0
+                            solid_e = (
+                                layer_stats[layer_idx].solid_infill_e
+                                if layer_idx < len(layer_stats)
+                                else 0.0
+                            )
+                            mult = current_layer_mult if current_layer_mult is not None else 1.0
+                            yield (
+                                f"; HULLGUARD_DEBUG layer={layer_idx} flagged={flagged_bit} "
+                                f"solid_e={solid_e:.3f} mult={mult:.3f}{line_ending}"
+                            )
+                        continue
                     yield raw_line
-                    if cfg.emit_debug_comments:
-                        flagged_bit = 1 if current_layer_mult is not None else 0
-                        solid_e = (
-                            layer_stats[layer_idx].solid_infill_e
-                            if layer_idx < len(layer_stats)
-                            else 0.0
-                        )
-                        mult = current_layer_mult if current_layer_mult is not None else 1.0
-                        yield (
-                            f"; HULLGUARD_DEBUG layer={layer_idx} flagged={flagged_bit} "
-                            f"solid_e={solid_e:.3f} mult={mult:.3f}{line_ending}"
-                        )
                     continue
-                yield raw_line
-                continue
-
-            if c0 == "G" and (
+            elif target_mult is not None:
+                if c0 == "G" and stripped[:3] == "G1 ":
+                    out_line = _rewrite_target_g1_fast(
+                        raw_line,
+                        2 if first_ch == "G" else len(raw_line) - len(stripped) + 2,
+                        state,
+                        target_mult,
+                        local_g92_mode,
+                        counters,
+                    )
+                    if out_line is not None:
+                        yield out_line
+                        continue
+                elif not (
+                    c0 in ("G", "g", "N", "n")
+                    or (c0 in ("M", "m") and len(stripped) >= 2 and stripped[1] in ("8", "0"))
+                ):
+                    yield raw_line
+                    continue
+            elif c0 == "G" and (
                 stripped[:3] in ("G1 ", "G0 ", "G2 ", "G3 ")
                 or (
                     len(stripped) >= 2
@@ -347,7 +484,7 @@ def rewrite_stream(
                 )
             ):
                 code_part = raw_line[: raw_line.find(";")] if ";" in raw_line else raw_line
-                out_line: str | None = raw_line
+                out_line = raw_line
                 has_e = False
                 if state.extrusion_mode is abs_mode:
                     space_e_pos = code_part.find(" E")
@@ -406,6 +543,7 @@ def rewrite_stream(
             layer_idx += 1
             machine.on_layer_change()
             current_layer_mult = flagged_map.get(layer_idx)
+            target_mult = None
             yield raw_line
             if cfg.emit_debug_comments:
                 flagged_bit = 1 if current_layer_mult is not None else 0
@@ -432,6 +570,15 @@ def rewrite_stream(
         if cmd is None:
             if layer_idx >= 0:
                 machine.apply_comment_directives(parsed)
+                target_mult = (
+                    current_layer_mult
+                    if (
+                        current_layer_mult is not None
+                        and not state.in_wipe
+                        and state.current_type in effective_target_solid
+                    )
+                    else None
+                )
             yield raw_line
             if layer_idx == -1 and parsed.is_header_block_end and not sentinel_emitted:
                 yield sentinel_line
