@@ -225,15 +225,16 @@ def _shift_e_token_fast(
     return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[end:]}"
 
 
-def _rewrite_target_g1_fast(
+def _rewrite_target_move_fast(
     raw_line: str,
     start_idx: int,
     state: RewriteState,
     layer_mult: float,
     local_g92_mode: bool,
     counters: RewriteCounters | None,
+    is_arc_cmd: bool = False,
 ) -> str | None:
-    """Fast-path rewrite for a canonical ``G1`` move inside a target feature on a flagged layer.
+    """Fast-path rewrite for a canonical ``G1``/``G2``/``G3`` move inside a target feature.
 
     Scans the code segment once without regex or token-list allocation, validates all numeric
     parameters, updates ``state`` and ``counters`` with exact ``apply_motion`` semantics, and
@@ -257,6 +258,7 @@ def _rewrite_target_g1_fast(
     e_val: float | None = None
     e_start = -1
     e_end = -1
+    has_arc_param = False
 
     idx = start_idx + 1
     while idx < code_end:
@@ -296,6 +298,8 @@ def _rewrite_target_g1_fast(
             e_val = val
             e_start = tok_start
             e_end = tok_end
+        elif letter in ("I", "i", "J", "j", "R", "r"):
+            has_arc_param = True
         elif not letter.isalpha():
             return None
 
@@ -310,9 +314,10 @@ def _rewrite_target_g1_fast(
     if e_val is None:
         return raw_line
 
+    is_arc = is_arc_cmd and has_arc_param
     if state.extrusion_mode is ExtrusionMode.RELATIVE:
         state.in_e += e_val
-        if e_val > 0.0 and has_xy_disp and layer_mult != 1.0:
+        if e_val > 0.0 and (is_arc or has_xy_disp) and layer_mult != 1.0:
             if counters is not None:
                 counters.moves_flow_scaled += 1
             new_delta = e_val * layer_mult
@@ -324,7 +329,7 @@ def _rewrite_target_g1_fast(
 
     delta_e = e_val - state.in_e
     state.in_e = e_val
-    if delta_e > 0.0 and has_xy_disp and layer_mult != 1.0:
+    if delta_e > 0.0 and (is_arc or has_xy_disp) and layer_mult != 1.0:
         if counters is not None:
             counters.moves_flow_scaled += 1
         new_delta = delta_e * layer_mult
@@ -631,14 +636,15 @@ def rewrite_stream(
                 c0 = stripped[0]
             if c0 != ";":
                 if target_mult is not None:
-                    if c0 == "G" and stripped[:3] == "G1 ":
-                        out_line = _rewrite_target_g1_fast(
+                    if c0 == "G" and stripped[:3] in ("G1 ", "G2 ", "G3 "):
+                        out_line = _rewrite_target_move_fast(
                             raw_line,
                             2 if first_ch == "G" else len(raw_line) - len(stripped) + 2,
                             state,
                             target_mult,
                             local_g92_mode,
                             counters,
+                            is_arc_cmd=stripped[1] != "1",
                         )
                         if out_line is not None:
                             yield out_line
