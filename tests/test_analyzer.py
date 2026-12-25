@@ -722,12 +722,12 @@ class TestPass1StateIsolation:
 
 
 def _force_slow_path_lines(lines: list[str]) -> list[str]:
-    """Prefix canonical G1/G2/G3 lines with a leading space so they bypass the fast path."""
+    """Prefix canonical G0/G1/G2/G3 lines with a leading space so they bypass the fast path."""
     out: list[str] = []
     for idx, line in enumerate(lines):
         has_bom = idx == 0 and line.startswith("\ufeff")
         probe = line[1:] if has_bom else line
-        if probe.startswith(("G1 ", "G1\t", "G2 ", "G2\t", "G3 ", "G3\t")):
+        if probe.startswith(("G0 ", "G0\t", "G1 ", "G1\t", "G2 ", "G2\t", "G3 ", "G3\t")):
             out.append(f"\ufeff {probe}" if has_bom else f" {line}")
         else:
             out.append(line)
@@ -853,6 +853,11 @@ class TestCanonicalG1FastPath:
         monkeypatch.setattr(analyzer_mod, "parse_line", _spy_parse_line)
 
         canonical_lines = [
+            "G0 X5 Y5 F6000\n",
+            "G0 X8 Y5\n",
+            "G0\tX9\tY5\tF6000\n",
+            "G0 ; rapid comment without params\n",
+            "G0 X9.5 Y5 E0.5 ; rapid with E and inline comment\n",
             "G1 X10 Y10 E1.0\n",
             "G1\tX20\tY10\tE2.0\n",
             "G1 X30 Y10 F3000\n",
@@ -867,7 +872,12 @@ class TestCanonicalG1FastPath:
             "G1 X56 Y10 E0.5 ; inline *42 ;TYPE:Outer wall\n",
         ]
         non_canonical_lines = [
-            "G0 X5 Y5 F6000\n",
+            "g0 X5 Y5 F6000\n",
+            "G00 X6 Y5 F6000\n",
+            "  G0 X7 Y5 F6000\n",
+            "N5 G0 X8 Y5 F6000\n",
+            "G0 X9 Y5 F6000*42\n",
+            "G0;no-space-comment\n",
             "g1 X35 Y10 E0.5\n",
             "g2 X36 Y10 I1 J0 E0.5\n",
             "G01 X40 Y10 E0.5\n",
@@ -1123,3 +1133,98 @@ class TestCanonicalG1FastPath:
             analyze_stream_with_header(
                 _force_slow_path_lines([*prefix, bad_line]), HullGuardConfig()
             )
+
+    def test_differential_g0_travels_e_tracking_relative_and_comments(self) -> None:
+        cfg = HullGuardConfig()
+        lines = [
+            "M82\n",
+            "G91\n",
+            # Relative G0 before any absolute position is established (cur_x/cur_y None -> 0.0 + d)
+            "G0 X2.5 Y3.5 F9000\n",
+            "G0 X1.5 Y-0.5\n",
+            "G90\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.2\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Internal solid infill\n",
+            # G0 X Y F with new and repeated F tokens, plus 3-token X Y Z and 2-token X Y
+            "G0 X10.0 Y10.0 F9000\n",
+            "G0 X15.0 Y10.0 F9000\n",
+            "G0 X20.0 Y10.0 F12000\n",
+            "G0 X22.0 Y10.0 Z0.4\n",
+            "G0 X25.0 Y10.0\n",
+            # Following G1 to same X/Y (25, 10) has zero XY displacement -> must NOT accumulate
+            "G1 X25.0 Y10.0 E1.0 F3000\n",
+            # G1 moving from (25, 10) to (35, 10) -> accumulates delta_e = 1.5
+            "G1 X35.0 Y10.0 E2.5 F3000\n",
+            # G0 with E in M82 mode must update in_e (2.5 -> 5.0) without accumulating LayerStats
+            "G0 X45.0 Y10.0 E5.0 F9000\n",
+            "G0 X50.0 Y10.0 E6.0\n",
+            "G0 E7.0\n",
+            # Next G1 in M82 sees in_e == 7.0, so delta_e = 9.0 - 7.0 = 2.0
+            "G1 X60.0 Y10.0 E9.0 F3000\n",
+            # G0 with inline comments (including checksum-like text and directive-like text)
+            "G0 X70.0 Y10.0 F9000 ; rapid travel *42 ;TYPE:Outer wall\n",
+            "G0 X75.0 Y10.0 ; 2-token with comment\n",
+            # G0 with checksum in code slice (falls back to parse_line)
+            "G0 X80.0 Y10.0 F9000*42\n",
+            # Relative XYZ (G91) + relative E (M83) with G0 travels and G0 with E
+            "G91\n",
+            "M83\n",
+            "G0 X5.0 Y0.0 F9000\n",
+            "G0 X0.0 Y5.0\n",
+            "G0 X5.0 Y0.0 E1.25 F9000\n",
+            "G0 X5.0 Y0.0 E0.75\n",
+            # Tracked relative G1 accumulates 1.0
+            "G1 X5.0 Y0.0 E1.0 F3000\n",
+            # Switch back to M82 to verify M83 G0 E updates carried into in_e
+            # (9.0 + 1.25 + 0.75 + 1.0 = 12.0)
+            "M82\n",
+            "G1 X5.0 Y0.0 E13.5 F3000\n",
+        ]
+
+        fast_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+
+        assert fast_result == slow_result
+        assert len(fast_result.stats) == 1
+        # Expected solid_infill_e: 1.5 + 2.0 + 1.0 + 1.5 = 6.0
+        assert fast_result.stats[0].solid_infill_e == pytest.approx(6.0)
+
+    @pytest.mark.parametrize(
+        "bad_g0",
+        [
+            # 3-token X Y F malformed / non-finite tokens (after cached valid F9000)
+            "G0 X10 Y20 Fbad\n",
+            "G0 X10 Y20 Fnan\n",
+            "G0 X10 Y20 Finf\n",
+            "G0 X10 Y20 F-inf\n",
+            "G0 X10 Y20 F\n",
+            "G0 Xnan Y20 F9000\n",
+            "G0 X10 Yinf F9000\n",
+            "G0 Xbad Y20 F9000\n",
+            # 2-token X Y malformed / non-finite tokens
+            "G0 Xnan Y20\n",
+            "G0 X10 Yinf\n",
+            "G0 X10 Y-inf\n",
+            "G0 Xbad Y20\n",
+            "G0 X Y20\n",
+            # Other malformed canonical G0 lines
+            "G0 X10 123\n",
+            "G0 X10 Y20 Ebad F9000\n",
+            "G0\tX10\tY20\tFnan\n",
+            "G0 X10 Y20 Fbad ; inline comment\n",
+        ],
+    )
+    def test_malformed_or_non_finite_canonical_g0_raises_value_error(self, bad_g0: str) -> None:
+        prefix = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G0 X1.0 Y1.0 F9000\n",
+            "G0 X2.0 Y1.0 F9000\n",
+        ]
+        with pytest.raises(ValueError):
+            analyze_stream_with_header([*prefix, bad_g0], HullGuardConfig())
+        with pytest.raises(ValueError):
+            analyze_stream_with_header(_force_slow_path_lines([*prefix, bad_g0]), HullGuardConfig())

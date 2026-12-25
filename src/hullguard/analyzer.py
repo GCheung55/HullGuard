@@ -22,7 +22,16 @@ _BRIDGE_TYPES: frozenset[str] = frozenset({"bridge", "internal bridge"})
 _INTERNAL_BRIDGE_TYPE: str = "internal bridge"
 _SPARSE_TYPE: str = "sparse infill"
 _TOP_SURFACE_TYPE: str = "top surface"
-_FAST_MOTION_PREFIXES: tuple[str, ...] = ("G1 ", "G1\t", "G2 ", "G2\t", "G3 ", "G3\t")
+_FAST_MOTION_PREFIXES: tuple[str, ...] = (
+    "G1 ",
+    "G1\t",
+    "G0 ",
+    "G0\t",
+    "G2 ",
+    "G2\t",
+    "G3 ",
+    "G3\t",
+)
 _FAST_AXES: frozenset[str] = frozenset("XYEFZIJRxyefzijr")
 _ARC_AXES: frozenset[str] = frozenset("IJRijr")
 
@@ -157,10 +166,13 @@ def analyze_stream_with_header(
             semi_idx = raw_line.find(";")
             code_slice = raw_line[3:semi_idx] if semi_idx >= 0 else raw_line[3:]
             if "*" not in code_slice:
-                is_arc_cmd = raw_line[1] != "1"
+                cmd_digit = raw_line[1]
+                is_g0 = cmd_digit == "0"
+                is_arc_cmd = cmd_digit in ("2", "3")
                 parts = code_slice.split()
                 n_parts = len(parts)
                 parsed_fast = False
+                parsed_travel = False
                 has_arc_param = False
                 if (
                     n_parts == 4
@@ -184,21 +196,55 @@ def analyze_stream_with_header(
                                     parsed_fast = True
                     except ValueError:
                         pass
-                elif (
-                    n_parts == 3
-                    and parts[0][0] == "X"
-                    and parts[1][0] == "Y"
-                    and parts[2][0] == "E"
-                ):
-                    t0, t1, t2 = parts
+                elif n_parts == 3 and parts[0][0] == "X" and parts[1][0] == "Y":
+                    p2_axis = parts[2][0]
+                    if p2_axis == "E":
+                        t0, t1, t2 = parts
+                        try:
+                            xv = _float(t0[1:])
+                            yv = _float(t1[1:])
+                            ev = _float(t2[1:])
+                            if (
+                                _neg_inf < xv < _inf
+                                and _neg_inf < yv < _inf
+                                and _neg_inf < ev < _inf
+                            ):
+                                parsed_fast = True
+                        except ValueError:
+                            pass
+                    elif p2_axis == "F":
+                        t0, t1, t2 = parts
+                        try:
+                            xv = _float(t0[1:])
+                            yv = _float(t1[1:])
+                            if _neg_inf < xv < _inf and _neg_inf < yv < _inf:
+                                if t2 == last_f_tok:
+                                    parsed_travel = True
+                                else:
+                                    fv = _float(t2[1:])
+                                    if _neg_inf < fv < _inf:
+                                        last_f_tok = t2
+                                        parsed_travel = True
+                        except ValueError:
+                            pass
+                elif n_parts == 2 and parts[0][0] == "X" and parts[1][0] == "Y":
+                    t0, t1 = parts
                     try:
                         xv = _float(t0[1:])
                         yv = _float(t1[1:])
-                        ev = _float(t2[1:])
-                        if _neg_inf < xv < _inf and _neg_inf < yv < _inf and _neg_inf < ev < _inf:
-                            parsed_fast = True
+                        if _neg_inf < xv < _inf and _neg_inf < yv < _inf:
+                            parsed_travel = True
                     except ValueError:
                         pass
+
+                if parsed_travel:
+                    if xyz_relative:
+                        cur_x = (0.0 if cur_x is None else cur_x) + xv
+                        cur_y = (0.0 if cur_y is None else cur_y) + yv
+                    else:
+                        cur_x = xv
+                        cur_y = yv
+                    continue
 
                 if parsed_fast:
                     if xyz_relative:
@@ -278,7 +324,8 @@ def analyze_stream_with_header(
 
                 is_arc = is_arc_cmd and has_arc_param
                 if (
-                    can_accumulate
+                    not is_g0
+                    and can_accumulate
                     and current_layer is not None
                     and delta_e > 0.0
                     and (is_arc or has_xy_disp)
