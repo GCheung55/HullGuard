@@ -289,6 +289,34 @@ def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
     )
 
 
+@pytest.mark.parametrize("executables", [{"uv": "/usr/bin/uv"}, {}])
+def test_verify_wheel_raises_when_venv_python_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    executables: dict[str, str],
+) -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    (tmp_path / "src" / "hullguard").mkdir(parents=True)
+    (tmp_path / "src" / "hullguard" / "_version.py").write_text(
+        '__version__ = "0.0.4"\n', encoding="utf-8"
+    )
+    (tmp_path / "tests" / "fixtures").mkdir(parents=True)
+    (tmp_path / "tests" / "fixtures" / "benchy_klipper.gcode").write_text(
+        "; ok\n", encoding="utf-8"
+    )
+    wheel = tmp_path / "dist" / "hullguard-0.0.4-py3-none-any.whl"
+    wheel.parent.mkdir(parents=True)
+    wheel.write_bytes(b"fake-wheel-bytes")
+
+    _patch_which(monkeypatch, dev, executables)
+    calls = _patch_subprocess_run(monkeypatch, dev)
+
+    with pytest.raises(FileNotFoundError, match="Virtualenv Python interpreter not found"):
+        dev.verify_wheel(repo_root=tmp_path, wheel_path=wheel)
+
+    assert len(calls) == 1
+
+
 def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

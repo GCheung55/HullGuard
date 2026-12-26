@@ -212,50 +212,37 @@ def verify_wheel(
     with tempfile.TemporaryDirectory(prefix="hullguard_wheel_verify_") as tmp_dir:
         venv_dir = Path(tmp_dir) / "venv"
         if uv_bin is not None:
-            subprocess.run(
-                [uv_bin, "venv", str(venv_dir), "--python", str(base_python)],
-                cwd=repo_root,
-                check=True,
-            )
-            vpy = _venv_python(venv_dir)
-            if vpy is None:
-                raise FileNotFoundError(f"Virtualenv Python interpreter not found in {venv_dir}")
-            subprocess.run(
-                [
-                    uv_bin,
-                    "pip",
-                    "install",
-                    "--python",
-                    str(vpy),
-                    "--no-deps",
-                    "--offline",
-                    str(wheel),
-                ],
-                cwd=repo_root,
-                check=True,
-            )
+            venv_cmd = [uv_bin, "venv", str(venv_dir), "--python", str(base_python)]
         else:
-            subprocess.run(
-                [str(base_python), "-m", "venv", str(venv_dir)],
-                cwd=repo_root,
-                check=True,
-            )
-            vpy = _venv_python(venv_dir)
-            if vpy is None:
-                raise FileNotFoundError(f"Virtualenv Python interpreter not found in {venv_dir}")
-            subprocess.run(
-                [
-                    str(vpy),
-                    "-m",
-                    "pip",
-                    "install",
-                    "--no-deps",
-                    "--no-index",
-                    str(wheel),
-                ],
-                cwd=repo_root,
-                check=True,
-            )
+            venv_cmd = [str(base_python), "-m", "venv", str(venv_dir)]
+        subprocess.run(venv_cmd, cwd=repo_root, check=True)
+
+        vpy = _venv_python(venv_dir)
+        if vpy is None:
+            raise FileNotFoundError(f"Virtualenv Python interpreter not found in {venv_dir}")
+
+        if uv_bin is not None:
+            install_cmd = [
+                uv_bin,
+                "pip",
+                "install",
+                "--python",
+                str(vpy),
+                "--no-deps",
+                "--offline",
+                str(wheel),
+            ]
+        else:
+            install_cmd = [
+                str(vpy),
+                "-m",
+                "pip",
+                "install",
+                "--no-deps",
+                "--no-index",
+                str(wheel),
+            ]
+        subprocess.run(install_cmd, cwd=repo_root, check=True)
 
         verify_expr = (
             "import hullguard; "
