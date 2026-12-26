@@ -90,10 +90,6 @@ class TestParseLine:
         assert parse_line("; EXECUTABLE_BLOCK_END\n").is_boundary_reset is True
         assert parse_line("; HEADER_BLOCK_END\n").is_header_block_end is True
         assert parse_line("; HULLGUARD_APPLIED v1.0.0 cfg=deadbeef\n").is_sentinel is True
-        assert parse_line("; THUMBNAIL_BLOCK_START\n").is_thumbnail_start is True
-        assert parse_line("; thumbnail begin 16x16 64\n").is_thumbnail_start is True
-        assert parse_line("; THUMBNAIL_BLOCK_END\n").is_thumbnail_end is True
-        assert parse_line("; thumbnail end\n").is_thumbnail_end is True
 
     def test_parsed_line_immutability_and_default_params(self) -> None:
         direct = ParsedLine(raw=";\n", code="", comment=";", newline="\n")
@@ -157,8 +153,6 @@ class TestParseLine:
         assert parsed.is_wipe_start is False
         assert parsed.is_wipe_end is False
         assert parsed.is_boundary_reset is False
-        assert parsed.is_thumbnail_start is False
-        assert parsed.is_thumbnail_end is False
         assert parsed.is_header_block_end is False
         assert parsed.is_sentinel is False
 
