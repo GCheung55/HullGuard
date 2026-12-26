@@ -8,6 +8,7 @@ import json
 import shutil
 import struct
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -112,6 +113,71 @@ class TestRead3mfSettings:
         extracted4, warning4 = read_3mf_settings(bad_zip_3mf)
         assert extracted4 == {}
         assert warning4 is not None and "Invalid" in warning4
+
+    def test_corrupted_and_truncated_deflate_3mf_returns_warning_without_raising(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        corrupt_3mf = tmp_path / "corrupt_deflate.3mf"
+        payload = b'{"layer_height":"0.2","gcode_flavor":"Klipper","wall_loops":"3"}' * 4
+        with zipfile.ZipFile(
+            corrupt_3mf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+        ) as zf:
+            zf.writestr("Metadata/project_settings.config", payload)
+
+        # Corrupt the compressed DEFLATE stream between local file header and central directory
+        raw_zip = bytearray(corrupt_3mf.read_bytes())
+        lfh_pos = raw_zip.find(b"PK\x03\x04")
+        cdh_pos = raw_zip.find(b"PK\x01\x02")
+        assert lfh_pos != -1 and cdh_pos != -1
+        fname_len, extra_len = struct.unpack("<HH", raw_zip[lfh_pos + 26 : lfh_pos + 30])
+        data_start = lfh_pos + 30 + fname_len + extra_len
+        assert cdh_pos > data_start + 4
+        for idx in range(data_start, cdh_pos):
+            raw_zip[idx] ^= 0xFF
+        corrupt_3mf.write_bytes(bytes(raw_zip))
+
+        with zipfile.ZipFile(corrupt_3mf, "r") as zf, pytest.raises(zlib.error):
+            zf.read("Metadata/project_settings.config")
+
+        extracted, warning = read_3mf_settings(corrupt_3mf)
+        assert extracted == {}
+        assert warning == f"Invalid or corrupted .3mf zip archive: {corrupt_3mf.name}"
+
+        rc = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(corrupt_3mf),
+            ]
+        )
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert f".3mf warning: Invalid or corrupted .3mf zip archive: {corrupt_3mf.name}" in out
+
+        # Truncated DEFLATE stream raising EOFError (or zlib.error)
+        eof_3mf = tmp_path / "truncated_eof.3mf"
+        _write_synthetic_3mf(eof_3mf, settings={"gcode_flavor": "Klipper"})
+
+        def _raise_eof(*args: object, **kwargs: object) -> io.BytesIO:
+            raise EOFError("Compressed file ended before the end-of-stream marker was reached")
+
+        monkeypatch.setattr(zipfile.ZipFile, "open", _raise_eof)
+        extracted_eof, warning_eof = read_3mf_settings(eof_3mf)
+        assert extracted_eof == {}
+        assert warning_eof == f"Invalid or corrupted .3mf zip archive: {eof_3mf.name}"
+
+        rc_eof = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(eof_3mf),
+            ]
+        )
+        assert rc_eof == 0
+        out_eof = capsys.readouterr().out
+        assert f".3mf warning: Invalid or corrupted .3mf zip archive: {eof_3mf.name}" in out_eof
 
     def test_rejects_oversized_deflated_settings_entry(self, tmp_path: Path) -> None:
         oversized_3mf = tmp_path / "oversized.3mf"
@@ -241,11 +307,61 @@ class TestInspectGcodeFile:
         )
         assert report.estimated_total_e_delta == pytest.approx(actual_delta, abs=1e-3)
 
-        # Inspecting already-processed file reports already_processed cleanly
+        # Already-processed file reports already_processed cleanly with zero pending deltas
         processed_report = inspect_gcode_file(target, cfg)
         assert processed_report.status == "already_processed"
         assert processed_report.has_sentinel is True
         assert processed_report.layers_analyzed == len(orig_stats)
+        assert processed_report.layers_flagged == ()
+        assert processed_report.layers_protected == ()
+        assert processed_report.estimated_total_e_delta == 0.0
+        assert all(
+            row.flow_mult == 1.0 and row.status == "-" and row.estimated_e_delta == 0.0
+            for row in processed_report.layers
+        )
+
+    def test_internal_bridge_exclusion_and_target_parity(self, tmp_path: Path) -> None:
+        # 1. Excluding "Internal bridge" prevents flagging and excludes bridge E from delta
+        target_excl = tmp_path / "excl_bridge.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target_excl)
+        cfg_excl = HullGuardConfig(
+            preserve_top_backing_layer=False,
+            excluded_surface_types=("Top surface", "Bottom surface", "Internal bridge"),
+        )
+        report_excl = inspect_gcode_file(target_excl, cfg_excl)
+        assert report_excl.layers_flagged == (4, 5)
+        with target_excl.open("r", encoding="utf-8-sig", newline="") as fh:
+            orig_excl, _ = analyze_stream(fh, cfg_excl)
+        res_excl = process_gcode_file(target_excl, cfg_excl)
+        assert res_excl.status is PipelineStatus.APPLIED
+        assert report_excl.layers_flagged == res_excl.layers_flagged
+        with target_excl.open("r", encoding="utf-8-sig", newline="") as fh:
+            new_excl, _ = analyze_stream(fh, cfg_excl)
+        actual_delta_excl = sum(
+            n.solid_infill_e - o.solid_infill_e for o, n in zip(orig_excl, new_excl, strict=True)
+        )
+        assert report_excl.estimated_total_e_delta == pytest.approx(actual_delta_excl, abs=1e-3)
+
+        # 2. Including "Internal bridge" in target_solid_types must not double-count E delta
+        target_incl = tmp_path / "incl_bridge.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target_incl)
+        cfg_incl = HullGuardConfig(
+            preserve_top_backing_layer=False,
+            target_solid_types=("Internal solid infill", "Internal bridge"),
+        )
+        report_incl = inspect_gcode_file(target_incl, cfg_incl)
+        assert report_incl.layers_flagged == (3, 4, 5)
+        with target_incl.open("r", encoding="utf-8-sig", newline="") as fh:
+            orig_incl, _ = analyze_stream(fh, cfg_incl)
+        res_incl = process_gcode_file(target_incl, cfg_incl)
+        assert res_incl.status is PipelineStatus.APPLIED
+        assert report_incl.layers_flagged == res_incl.layers_flagged
+        with target_incl.open("r", encoding="utf-8-sig", newline="") as fh:
+            new_incl, _ = analyze_stream(fh, cfg_incl)
+        actual_delta_incl = sum(
+            n.solid_infill_e - o.solid_infill_e for o, n in zip(orig_incl, new_incl, strict=True)
+        )
+        assert report_incl.estimated_total_e_delta == pytest.approx(actual_delta_incl, abs=1e-3)
 
     def test_skip_states_bgcode_m200_no_layers_and_disabled(self, tmp_path: Path) -> None:
         bgcode = tmp_path / "model.bgcode"
