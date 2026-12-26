@@ -17,7 +17,7 @@ Run the test suite, lint and type checks, documentation link checks, and Playwri
 .venv/bin/python scripts/dev.py test
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
-.venv/bin/mypy src scripts
+.venv/bin/mypy src scripts tests
 .venv/bin/python scripts/dev.py check-docs
 .venv/bin/python -m pytest -v tests/test_config_ui_browser.py
 ```
@@ -46,7 +46,7 @@ HullGuard uses [Semantic Versioning 2.0.0](https://semver.org/) (`MAJOR.MINOR.PA
    .venv/bin/python scripts/dev.py test
    .venv/bin/ruff check .
    .venv/bin/ruff format --check .
-   .venv/bin/mypy src scripts
+   .venv/bin/mypy src scripts tests
    .venv/bin/python scripts/dev.py check-docs
    .venv/bin/python scripts/dev.py build --verify
    ```

@@ -7,6 +7,7 @@ import json
 import math
 import re
 import tomllib
+from typing import Any
 
 import pytest
 
@@ -72,8 +73,10 @@ def test_default_config_values() -> None:
     ],
 )
 def test_inclusive_bounds_accepted(field_name: str, low: float, high: float) -> None:
-    cfg_low = HullGuardConfig(**{field_name: low})
-    cfg_high = HullGuardConfig(**{field_name: high})
+    low_kwargs: dict[str, Any] = {field_name: low}
+    high_kwargs: dict[str, Any] = {field_name: high}
+    cfg_low = HullGuardConfig(**low_kwargs)
+    cfg_high = HullGuardConfig(**high_kwargs)
     assert getattr(cfg_low, field_name) == low
     assert getattr(cfg_high, field_name) == high
 
@@ -94,8 +97,9 @@ def test_inclusive_bounds_accepted(field_name: str, low: float, high: float) -> 
     ],
 )
 def test_out_of_range_numeric_fields_raise_value_error(field_name: str, bad_value: float) -> None:
+    bad_kwargs: dict[str, Any] = {field_name: bad_value}
     with pytest.raises(ValueError):
-        HullGuardConfig(**{field_name: bad_value})
+        HullGuardConfig(**bad_kwargs)
 
 
 @pytest.mark.parametrize(

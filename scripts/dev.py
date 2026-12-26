@@ -23,6 +23,7 @@ _SECURITY_UNSUPPORTED_RE = re.compile(r"^(\|\s*`<\s*)\d+\.\d+\.\d+(`\s*\|)", re.
 _FENCED_CODE_RE = re.compile(r"(```.*?```|~~~.*?~~~)", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"(``.*?``|`[^`\n]*`)")
 _MD_LINK_RE = re.compile(r"(!?)\[([^\[\]]*)\]\(([^)]+)\)")
+_MD_BADGE_LINK_RE = re.compile(r"\[!\[[^\[\]]*\]\([^)]+\)\]\(([^)]+)\)")
 _HTML_SRC_RE = re.compile(
     r"""\b(src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)')""",
     re.IGNORECASE,
@@ -325,6 +326,12 @@ def validate_orca_cloud_doc(text: str, scan_text: str | None = None) -> list[str
             errors.append(
                 f"docs/orca-cloud.md: non-image link must use a full https:// URL, got {target!r}"
             )
+    for match in _MD_BADGE_LINK_RE.finditer(scan_text):
+        target = _clean_md_target(match.group(1))
+        if not target.startswith("https://"):
+            errors.append(
+                f"docs/orca-cloud.md: non-image link must use a full https:// URL, got {target!r}"
+            )
     for attr_name, src_candidate in _iter_html_src_targets(scan_text):
         if src_candidate.startswith(("//", "/")) or src_candidate.lower().startswith(
             _IGNORED_SCHEMES
@@ -388,6 +395,10 @@ def check_docs(*, repo_root: Path = REPO_ROOT) -> int:
             is_img, _, raw_target = match.groups()
             target = _clean_md_target(raw_target)
             _check_relative_target(doc_file, target, "image" if is_img else "link")
+
+        for match in _MD_BADGE_LINK_RE.finditer(scan_text):
+            target = _clean_md_target(match.group(1))
+            _check_relative_target(doc_file, target, "link")
 
         for attr_name, target in _iter_html_src_targets(scan_text):
             _check_relative_target(doc_file, target, attr_name)

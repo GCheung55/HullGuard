@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import types
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -35,7 +36,7 @@ class _FakePluginResult(Enum):
 
 
 @pytest.fixture()
-def mock_orca(monkeypatch: pytest.MonkeyPatch) -> types.SimpleNamespace:
+def mock_orca(monkeypatch: pytest.MonkeyPatch) -> Iterator[types.SimpleNamespace]:
     """Install a synthetic `orca` + `orca.slicing` host bridge for testing."""
     registered_plugins: list[type[Any]] = []
     registered_capabilities: list[type[Any]] = []

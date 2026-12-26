@@ -397,6 +397,52 @@ def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(
     )
 
 
+def test_check_docs_validates_markdown_badge_outer_links(tmp_path: Path) -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    (tmp_path / "docs" / "images").mkdir(parents=True)
+    (tmp_path / "docs" / "images" / "hero.png").write_bytes(b"png")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "hullguard"\n', encoding="utf-8")
+
+    # 1. Valid outer link wrapping an image badge passes in README.md and docs/orca-cloud.md
+    (tmp_path / "README.md").write_text(
+        "[![badge](docs/images/hero.png)](pyproject.toml)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "orca-cloud.md").write_text(
+        "HullGuard plugin description for OrcaCloud. " * 3
+        + "\n[![badge](images/hero.png)](https://github.com/GCheung55/HullGuard)\n",
+        encoding="utf-8",
+    )
+    assert dev.check_docs(repo_root=tmp_path) == 2
+
+    # 2. Broken relative outer link wrapping an image badge fails check_docs
+    (tmp_path / "README.md").write_text(
+        "[![badge](docs/images/hero.png)](does_not_exist.toml)\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"README\.md: broken link: does_not_exist\.toml"):
+        dev.check_docs(repo_root=tmp_path)
+
+    # 3. Relative outer link wrapping an image badge in docs/orca-cloud.md requires https://
+    (tmp_path / "README.md").write_text(
+        "[![badge](docs/images/hero.png)](pyproject.toml)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "orca-cloud.md").write_text(
+        "HullGuard plugin description for OrcaCloud. " * 3
+        + "\n[![badge](images/hero.png)](../README.md)\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"docs/orca-cloud\.md: non-image link must use a full https:// URL, "
+            r"got '\.\./README\.md'"
+        ),
+    ):
+        dev.check_docs(repo_root=tmp_path)
+
+
 def test_dev_parser_subcommands_and_flags() -> None:
     dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     parser = dev.build_parser()
