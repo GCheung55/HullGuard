@@ -94,6 +94,21 @@ def _can_enter_tail_passthrough(
     )
 
 
+def _format_debug_comment(
+    layer_idx: int,
+    layer_stats: Sequence[LayerStats],
+    current_layer_mult: float | None,
+    line_ending: str,
+) -> str:
+    flagged_bit = 1 if current_layer_mult is not None else 0
+    solid_e = layer_stats[layer_idx].solid_infill_e if layer_idx < len(layer_stats) else 0.0
+    mult = current_layer_mult if current_layer_mult is not None else 1.0
+    return (
+        f"; HULLGUARD_DEBUG layer={layer_idx} flagged={flagged_bit} "
+        f"solid_e={solid_e:.3f} mult={mult:.3f}{line_ending}"
+    )
+
+
 def _emit_tail_passthrough(
     line_iter: Iterator[str],
     layer_idx: int,
@@ -125,13 +140,7 @@ def _emit_tail_passthrough(
             ):
                 layer_idx += 1
                 yield tail_line
-                solid_e = (
-                    layer_stats[layer_idx].solid_infill_e if layer_idx < len(layer_stats) else 0.0
-                )
-                yield (
-                    f"; HULLGUARD_DEBUG layer={layer_idx} flagged=0 "
-                    f"solid_e={solid_e:.3f} mult=1.000{line_ending}"
-                )
+                yield _format_debug_comment(layer_idx, layer_stats, None, line_ending)
                 continue
         yield tail_line
 
@@ -524,16 +533,8 @@ def rewrite_stream(
                             last_e_line = None
                         yield cur_line
                         if cfg.emit_debug_comments:
-                            flagged_bit = 1 if current_layer_mult is not None else 0
-                            solid_e = (
-                                layer_stats[layer_idx].solid_infill_e
-                                if layer_idx < len(layer_stats)
-                                else 0.0
-                            )
-                            mult = current_layer_mult if current_layer_mult is not None else 1.0
-                            yield (
-                                f"; HULLGUARD_DEBUG layer={layer_idx} flagged={flagged_bit} "
-                                f"solid_e={solid_e:.3f} mult={mult:.3f}{line_ending}"
+                            yield _format_debug_comment(
+                                layer_idx, layer_stats, current_layer_mult, line_ending
                             )
                         if current_layer_mult is not None:
                             break
@@ -726,15 +727,7 @@ def rewrite_stream(
             target_mult = None
             yield raw_line
             if cfg.emit_debug_comments:
-                flagged_bit = 1 if current_layer_mult is not None else 0
-                solid_e = (
-                    layer_stats[layer_idx].solid_infill_e if layer_idx < len(layer_stats) else 0.0
-                )
-                mult = current_layer_mult if current_layer_mult is not None else 1.0
-                yield (
-                    f"; HULLGUARD_DEBUG layer={layer_idx} flagged={flagged_bit} "
-                    f"solid_e={solid_e:.3f} mult={mult:.3f}{line_ending}"
-                )
+                yield _format_debug_comment(layer_idx, layer_stats, current_layer_mult, line_ending)
             if _can_enter_tail_passthrough(
                 layer_idx,
                 max_flagged_layer,
@@ -821,11 +814,12 @@ def rewrite_stream(
 
         if machine.apply_modal_or_reset(cmd, params):
             yield raw_line
-            if (
-                cmd == "G92"
-                and layer_idx > max_flagged_layer
-                and not state.needs_m82_resync
-                and abs(state.out_e - state.in_e) <= 1e-6
+            if cmd == "G92" and _can_enter_tail_passthrough(
+                layer_idx,
+                max_flagged_layer,
+                last_absolute_e_layer,
+                num_layers,
+                state,
             ):
                 yield from _emit_tail_passthrough(
                     line_iter, layer_idx, in_thumbnail, layer_stats, cfg, line_ending

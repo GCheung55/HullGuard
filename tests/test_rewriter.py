@@ -679,6 +679,46 @@ class TestUnflaggedFastPath:
         assert "G1 X35 Y10 E2.0\n" not in parsed_lines
         assert "G1 X70 Y10 E4.0\n" not in parsed_lines
 
+    def test_m82_g92_without_e_keeps_tail_passthrough_disabled_with_nonzero_offset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (flagged)
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E10.0\n",  # out_e = 9.0, in_e = 10.0 (offset = -1.0)
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, > max_flagged_layer)
+            ";TYPE:Outer wall\n",
+            "G1 X30 Y10 E15.0\n",  # shifted by -1.0 -> E14.00000
+            "G92 X0 Y0\n",  # no E param -> offset remains -1.0, must NOT enter tail passthrough
+            "G1 X10 Y10 E20.0\n",  # must still be shifted by -1.0 -> E19.00000
+        ]
+        stats, skip_reason = analyze_stream(lines, cfg)
+        assert skip_reason is None
+
+        out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
+
+        assert tail_calls == 0
+        assert "G1 X20 Y10 E9.00000\n" in out
+        assert "G1 X30 Y10 E14.00000\n" in out
+        assert "G92 X0 Y0\n" in out
+        assert "G1 X10 Y10 E19.00000\n" in out
+
     def test_emit_debug_comments_and_thumbnails_in_tail_passthrough(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
