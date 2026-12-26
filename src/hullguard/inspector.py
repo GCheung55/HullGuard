@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import zipfile
+import zlib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -107,7 +108,7 @@ def read_3mf_settings(path: Path | str) -> tuple[dict[str, Any], str | None]:
                     "Metadata/project_settings.config exceeds maximum allowed size "
                     f"({_MAX_3MF_SETTINGS_BYTES} bytes)",
                 )
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, zlib.error, EOFError):
         return ({}, f"Invalid or corrupted .3mf zip archive: {archive_path.name}")
 
     try:
@@ -164,12 +165,17 @@ def inspect_gcode_file(
         return _skipped_report("No layer markers found")
 
     multipliers, reasons = diagnose_layer_flow_multipliers(stats, cfg)
-    if not cfg.enabled or cfg.solid_flow_mult >= 1.0:
+    if has_sentinel or not cfg.enabled or cfg.solid_flow_mult >= 1.0:
         effective_mults: dict[int, float] = {}
         effective_reasons: dict[int, str] = {}
     else:
         effective_mults = multipliers
         effective_reasons = reasons
+
+    target_solid_set = {t.casefold() for t in cfg.target_solid_types}
+    include_internal_bridge = cfg.attenuates_internal_bridge() and (
+        "internal bridge" not in target_solid_set
+    )
 
     layer_rows: list[LayerDiagnostic] = []
     flagged_indices: list[int] = []
@@ -181,7 +187,7 @@ def inspect_gcode_file(
         layer_status = effective_reasons.get(layer.index, "-")
         if flow_mult < 1.0:
             target_e = layer.solid_infill_e + (
-                layer.internal_bridge_e if cfg.attenuate_transition_bridges else 0.0
+                layer.internal_bridge_e if include_internal_bridge else 0.0
             )
             est_delta = -(target_e * (1.0 - flow_mult))
             flagged_indices.append(layer.index)

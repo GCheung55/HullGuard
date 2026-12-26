@@ -126,6 +126,22 @@ class TestDetectTransitionLayers:
             stats_internal_bridge,
             HullGuardConfig(propagate_layers=1, attenuate_transition_bridges=False),
         ) == {3}
+        assert detect_transition_layers(
+            stats_internal_bridge,
+            HullGuardConfig(
+                propagate_layers=1,
+                attenuate_transition_bridges=True,
+                excluded_surface_types=("Top surface", "Bottom surface", "Internal bridge"),
+            ),
+        ) == {3}
+        assert detect_transition_layers(
+            stats_internal_bridge,
+            HullGuardConfig(
+                propagate_layers=1,
+                attenuate_transition_bridges=True,
+                excluded_surface_types=("Top surface", "Bottom surface", "internal bridge"),
+            ),
+        ) == {3}
 
     def test_infill_combination_zero_sparse_odd_layer_lookback(self) -> None:
         cfg = HullGuardConfig(propagate_layers=1)

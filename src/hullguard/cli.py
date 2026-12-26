@@ -146,7 +146,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             parsed_json = json.loads(Path(args.config_path).read_text(encoding="utf-8-sig"))
             if not isinstance(parsed_json, dict):
                 raise ValueError("Configuration JSON file must contain a top-level object")
-            folded_disabled = parsed_json.get("enable_flow_attenuation") is False
+            folded_disabled = (
+                parsed_json.get("enable_flow_attenuation") is False
+                and parsed_json.get("enabled") is not False
+            )
             migrated_cfg, removed_keys = migrate_config(parsed_json)
             raw_cfg.update(migrated_cfg)
 

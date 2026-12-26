@@ -86,7 +86,7 @@ def diagnose_layer_flow_multipliers(
 
         # Non-cascading propagation over frozen primary trigger indices
         for i in primary:
-            if cfg.attenuate_transition_bridges and seg[i - 1].internal_bridge_e > 0.0:
+            if cfg.attenuates_internal_bridge() and seg[i - 1].internal_bridge_e > 0.0:
                 _record_min(seg[i - 1].index, cfg.solid_flow_mult, "BRIDGE")
             _record_min(seg[i].index, cfg.solid_flow_mult, "PRIMARY")
 

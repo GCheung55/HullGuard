@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -242,6 +244,48 @@ class TestProcessGcodeFileE2E:
             "file_writelines": 1,
         }
 
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits only apply on POSIX")
+    @pytest.mark.parametrize("file_mode", [0o644, 0o640])
+    def test_preserves_posix_permissions_and_applies_umask_on_new_out(
+        self, tmp_path: Path, file_mode: int
+    ) -> None:
+        in_place = tmp_path / "inplace.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", in_place)
+        os.chmod(in_place, file_mode)
+
+        res = process_gcode_file(in_place, HullGuardConfig())
+        assert res.status is PipelineStatus.APPLIED
+        assert stat.S_IMODE(in_place.stat().st_mode) == file_mode
+
+        new_out = tmp_path / "new_out.gcode"
+        cur_umask = os.umask(0o022)
+        os.umask(cur_umask)
+        res_out = process_gcode_file(in_place, HullGuardConfig(), output_path=new_out)
+        assert res_out.status is PipelineStatus.SKIPPED
+        assert stat.S_IMODE(new_out.stat().st_mode) == (0o666 & ~cur_umask)
+
+    def test_in_place_rewrite_preserves_symlink_and_updates_target(self, tmp_path: Path) -> None:
+        real_dir = tmp_path / "real"
+        real_dir.mkdir()
+        target = real_dir / "target.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+        if os.name == "posix":
+            os.chmod(target, 0o644)
+
+        link = tmp_path / "link.gcode"
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("Symlink creation unsupported in this environment")
+
+        res = process_gcode_file(link, HullGuardConfig())
+        assert res.status is PipelineStatus.APPLIED
+        assert link.is_symlink()
+        assert link.resolve() == target.resolve()
+        assert "; HULLGUARD_APPLIED" in target.read_text(encoding="utf-8")
+        if os.name == "posix":
+            assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
 
 class TestCli:
     def test_positional_in_place_mode(self, tmp_path: Path) -> None:
@@ -404,7 +448,34 @@ class TestCli:
         assert "enable_flow_attenuation=false -> enabled=false" in captured_skip.err
         assert out_skipped.read_bytes() == (FIXTURES_DIR / "benchy_klipper.gcode").read_bytes()
 
-        # 3. Unrecognized key fails closed with exit code 1
+        # 3. Legacy enabled=false + enable_flow_attenuation=false omits redundant fold suffix
+        out_already_off = tmp_path / "legacy_already_off.gcode"
+        legacy_already_off_cfg = tmp_path / "legacy_already_off_cfg.json"
+        legacy_already_off_cfg.write_text(
+            json.dumps({"enabled": False, "enable_flow_attenuation": False}),
+            encoding="utf-8",
+        )
+        rc_already_off = cli_main(
+            [
+                "--in",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--out",
+                str(out_already_off),
+                "--config",
+                str(legacy_already_off_cfg),
+            ]
+        )
+        assert rc_already_off == 0
+        captured_already_off = capsys.readouterr()
+        assert "skipped" in captured_already_off.out
+        assert (
+            "ignored deprecated config key(s): enable_flow_attenuation" in captured_already_off.err
+        )
+        assert "folded enable_flow_attenuation=false -> enabled=false" not in (
+            captured_already_off.err
+        )
+
+        # 4. Unrecognized key fails closed with exit code 1
         unknown_cfg = tmp_path / "unknown_cfg.json"
         unknown_cfg.write_text(
             json.dumps({"enable_speed_smoothing": False, "unknown_key": 1}),
