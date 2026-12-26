@@ -12,8 +12,8 @@ FLOAT_PATTERN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
 
 _LAYER_CHANGE_PREFIXES = ("LAYER_CHANGE", "CHANGE_LAYER")
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
-_Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
-_LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
+_Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({FLOAT_PATTERN})(?:$|\s|;)")
+_LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({FLOAT_PATTERN})(?:$|\s|;)")
 _FEATURE_TYPE_RE = re.compile(r"^;\s*(?:TYPE|FEATURE)\s*:(.*)$")
 _WIPE_START_RE = re.compile(r"^;\s*WIPE_START\b")
 _WIPE_END_RE = re.compile(r"^;\s*WIPE_END\b")

@@ -34,6 +34,8 @@ _FAST_MOTION_PREFIXES: tuple[str, ...] = (
 )
 _FAST_AXES: frozenset[str] = frozenset("XYEFZIJRxyefzijr")
 _ARC_AXES: frozenset[str] = frozenset("IJRijr")
+_INF = math.inf
+_NEG_INF = -math.inf
 
 _BINARY_SKIP_REASON = "Binary G-code (.bgcode) is unsupported"
 _SENTINEL_SKIP_REASON = "Already processed by HullGuard"
@@ -78,6 +80,80 @@ class _LayerAccumulator:
         )
 
 
+def _scan_pass1_motion_params(
+    raw_line: str,
+    code_slice: str,
+    last_f_tok: str,
+) -> tuple[float | None, float | None, float | None, bool, str]:
+    """Scan a canonical Pass-1 ``G0``-``G3`` parameter slice without allocating token lists."""
+    n = len(code_slice)
+    if n > 0 and code_slice[n - 1] == "\n":
+        n -= 1
+        if n > 0 and code_slice[n - 1] == "\r":
+            n -= 1
+    while n > 0 and code_slice[n - 1] in (" ", "\t"):
+        n -= 1
+
+    has_tab = "\t" in code_slice[:n]
+    x_val: float | None = None
+    y_val: float | None = None
+    e_val: float | None = None
+    has_arc_param = False
+
+    idx = 0
+    while idx < n:
+        if not has_tab:
+            if code_slice[idx] == " ":
+                idx += 1
+                continue
+            tok_start = idx
+            next_space = code_slice.find(" ", idx, n)
+            if next_space < 0:
+                tok_end = n
+                idx = n
+            else:
+                tok_end = next_space
+                idx = next_space + 1
+        else:
+            if code_slice[idx].isspace():
+                idx += 1
+                continue
+            tok_start = idx
+            tok_end = idx
+            while tok_end < n and not code_slice[tok_end].isspace():
+                tok_end += 1
+            idx = tok_end
+
+        tok = code_slice[tok_start:tok_end]
+        if tok == last_f_tok:
+            continue
+        if len(tok) < 2:
+            raise ValueError(f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}")
+        axis = tok[0]
+        if axis not in _FAST_AXES and not axis.isalpha():
+            raise ValueError(f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}")
+        try:
+            val = float(tok[1:])
+        except ValueError as exc:
+            raise ValueError(
+                f"Malformed numeric value in token {tok!r} in line: {raw_line!r}"
+            ) from exc
+        if not (_NEG_INF < val < _INF):
+            raise ValueError(f"Non-finite numeric value in token {tok!r} in line: {raw_line!r}")
+        if axis in ("X", "x"):
+            x_val = val
+        elif axis in ("Y", "y"):
+            y_val = val
+        elif axis in ("E", "e"):
+            e_val = val
+        elif axis == "F":
+            last_f_tok = tok
+        elif axis in _ARC_AXES:
+            has_arc_param = True
+
+    return (x_val, y_val, e_val, has_arc_param, last_f_tok)
+
+
 def analyze_stream_with_header(
     lines: Iterable[str],
     cfg: HullGuardConfig,
@@ -118,12 +194,7 @@ def analyze_stream_with_header(
     track_feature = False
     can_accumulate = False
 
-    _float = float
-    _inf = math.inf
-    _neg_inf = -math.inf
     _fast_motion_prefixes = _FAST_MOTION_PREFIXES
-    _fast_axes = _FAST_AXES
-    _arc_axes = _ARC_AXES
     _relative_mode = ExtrusionMode.RELATIVE
     last_f_tok = ""
 
@@ -132,9 +203,6 @@ def analyze_stream_with_header(
     in_e = state.in_e
     xyz_relative = state.xyz_relative
     is_relative_e = state.extrusion_mode is _relative_mode
-    xv = 0.0
-    yv = 0.0
-    ev = 0.0
 
     line_iter = iter(lines)
     try:
@@ -169,265 +237,37 @@ def analyze_stream_with_header(
                 cmd_digit = raw_line[1]
                 is_g0 = cmd_digit == "0"
                 is_arc_cmd = cmd_digit in ("2", "3")
-                parts = code_slice.split()
-                n_parts = len(parts)
-                parsed_fast = False
-                parsed_travel = False
-                has_arc_param = False
-                if (
-                    n_parts == 4
-                    and parts[0][0] == "X"
-                    and parts[1][0] == "Y"
-                    and parts[2][0] == "E"
-                    and parts[3][0] == "F"
-                ):
-                    t0, t1, t2, t3 = parts
-                    try:
-                        xv = _float(t0[1:])
-                        yv = _float(t1[1:])
-                        ev = _float(t2[1:])
-                        if _neg_inf < xv < _inf and _neg_inf < yv < _inf and _neg_inf < ev < _inf:
-                            if t3 == last_f_tok:
-                                parsed_fast = True
-                            else:
-                                fv = _float(t3[1:])
-                                if _neg_inf < fv < _inf:
-                                    last_f_tok = t3
-                                    parsed_fast = True
-                    except ValueError:
-                        pass
-                elif n_parts == 3 and parts[0][0] == "X" and parts[1][0] == "Y":
-                    p2_axis = parts[2][0]
-                    if p2_axis == "E":
-                        t0, t1, t2 = parts
-                        try:
-                            xv = _float(t0[1:])
-                            yv = _float(t1[1:])
-                            ev = _float(t2[1:])
-                            if (
-                                _neg_inf < xv < _inf
-                                and _neg_inf < yv < _inf
-                                and _neg_inf < ev < _inf
-                            ):
-                                parsed_fast = True
-                        except ValueError:
-                            pass
-                    elif p2_axis == "F":
-                        t0, t1, t2 = parts
-                        try:
-                            xv = _float(t0[1:])
-                            yv = _float(t1[1:])
-                            if _neg_inf < xv < _inf and _neg_inf < yv < _inf:
-                                if t2 == last_f_tok:
-                                    parsed_travel = True
-                                else:
-                                    fv = _float(t2[1:])
-                                    if _neg_inf < fv < _inf:
-                                        last_f_tok = t2
-                                        parsed_travel = True
-                        except ValueError:
-                            pass
-                elif n_parts == 2 and parts[0][0] == "X" and parts[1][0] == "Y":
-                    t0, t1 = parts
-                    try:
-                        xv = _float(t0[1:])
-                        yv = _float(t1[1:])
-                        if _neg_inf < xv < _inf and _neg_inf < yv < _inf:
-                            parsed_travel = True
-                    except ValueError:
-                        pass
-                elif is_arc_cmd:
-                    if (
-                        n_parts == 6
-                        and parts[0][0] == "X"
-                        and parts[1][0] == "Y"
-                        and parts[2][0] == "I"
-                        and parts[3][0] == "J"
-                        and parts[4][0] == "E"
-                        and parts[5][0] == "F"
-                    ):
-                        t0, t1, t2, t3, t4, t5 = parts
-                        try:
-                            xv = _float(t0[1:])
-                            yv = _float(t1[1:])
-                            iv = _float(t2[1:])
-                            jv = _float(t3[1:])
-                            ev = _float(t4[1:])
-                            if (
-                                _neg_inf < xv < _inf
-                                and _neg_inf < yv < _inf
-                                and _neg_inf < iv < _inf
-                                and _neg_inf < jv < _inf
-                                and _neg_inf < ev < _inf
-                            ):
-                                if t5 == last_f_tok:
-                                    parsed_fast = True
-                                    has_arc_param = True
-                                else:
-                                    fv = _float(t5[1:])
-                                    if _neg_inf < fv < _inf:
-                                        last_f_tok = t5
-                                        parsed_fast = True
-                                        has_arc_param = True
-                        except ValueError:
-                            pass
-                    elif n_parts == 5 and parts[0][0] == "X" and parts[1][0] == "Y":
-                        p2_axis = parts[2][0]
-                        if p2_axis == "I" and parts[3][0] == "J" and parts[4][0] == "E":
-                            t0, t1, t2, t3, t4 = parts
-                            try:
-                                xv = _float(t0[1:])
-                                yv = _float(t1[1:])
-                                iv = _float(t2[1:])
-                                jv = _float(t3[1:])
-                                ev = _float(t4[1:])
-                                if (
-                                    _neg_inf < xv < _inf
-                                    and _neg_inf < yv < _inf
-                                    and _neg_inf < iv < _inf
-                                    and _neg_inf < jv < _inf
-                                    and _neg_inf < ev < _inf
-                                ):
-                                    parsed_fast = True
-                                    has_arc_param = True
-                            except ValueError:
-                                pass
-                        elif p2_axis == "R" and parts[3][0] == "E" and parts[4][0] == "F":
-                            t0, t1, t2, t3, t4 = parts
-                            try:
-                                xv = _float(t0[1:])
-                                yv = _float(t1[1:])
-                                rv = _float(t2[1:])
-                                ev = _float(t3[1:])
-                                if (
-                                    _neg_inf < xv < _inf
-                                    and _neg_inf < yv < _inf
-                                    and _neg_inf < rv < _inf
-                                    and _neg_inf < ev < _inf
-                                ):
-                                    if t4 == last_f_tok:
-                                        parsed_fast = True
-                                        has_arc_param = True
-                                    else:
-                                        fv = _float(t4[1:])
-                                        if _neg_inf < fv < _inf:
-                                            last_f_tok = t4
-                                            parsed_fast = True
-                                            has_arc_param = True
-                            except ValueError:
-                                pass
-                    elif (
-                        n_parts == 4
-                        and parts[0][0] == "X"
-                        and parts[1][0] == "Y"
-                        and parts[2][0] == "R"
-                        and parts[3][0] == "E"
-                    ):
-                        t0, t1, t2, t3 = parts
-                        try:
-                            xv = _float(t0[1:])
-                            yv = _float(t1[1:])
-                            rv = _float(t2[1:])
-                            ev = _float(t3[1:])
-                            if (
-                                _neg_inf < xv < _inf
-                                and _neg_inf < yv < _inf
-                                and _neg_inf < rv < _inf
-                                and _neg_inf < ev < _inf
-                            ):
-                                parsed_fast = True
-                                has_arc_param = True
-                        except ValueError:
-                            pass
+                x_val, y_val, e_val, has_arc_param, last_f_tok = _scan_pass1_motion_params(
+                    raw_line, code_slice, last_f_tok
+                )
 
-                if parsed_travel:
-                    if xyz_relative:
-                        cur_x = (0.0 if cur_x is None else cur_x) + xv
-                        cur_y = (0.0 if cur_y is None else cur_y) + yv
-                    else:
-                        cur_x = xv
-                        cur_y = yv
-                    continue
-
-                if parsed_fast:
-                    if xyz_relative:
-                        has_xy_disp = xv != 0.0 or yv != 0.0
-                        cur_x = (0.0 if cur_x is None else cur_x) + xv
-                        cur_y = (0.0 if cur_y is None else cur_y) + yv
-                    else:
-                        has_xy_disp = xv != cur_x or yv != cur_y
-                        cur_x = xv
-                        cur_y = yv
-                    if is_relative_e:
-                        delta_e = ev
-                        in_e += ev
-                    else:
-                        delta_e = ev - in_e
-                        in_e = ev
+                if xyz_relative:
+                    has_xy_disp = (x_val is not None and x_val != 0.0) or (
+                        y_val is not None and y_val != 0.0
+                    )
+                    if x_val is not None:
+                        cur_x = (cur_x if cur_x is not None else 0.0) + x_val
+                    if y_val is not None:
+                        cur_y = (cur_y if cur_y is not None else 0.0) + y_val
                 else:
-                    x_val: float | None = None
-                    y_val: float | None = None
-                    e_val: float | None = None
-                    for tok in parts:
-                        if tok == last_f_tok:
-                            continue
-                        if len(tok) < 2:
-                            raise ValueError(
-                                f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
-                            )
-                        axis = tok[0]
-                        if axis not in _fast_axes and not axis.isalpha():
-                            raise ValueError(
-                                f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
-                            )
-                        try:
-                            val = _float(tok[1:])
-                        except ValueError as exc:
-                            raise ValueError(
-                                f"Malformed numeric value in token {tok!r} in line: {raw_line!r}"
-                            ) from exc
-                        if not (_neg_inf < val < _inf):
-                            raise ValueError(
-                                f"Non-finite numeric value in token {tok!r} in line: {raw_line!r}"
-                            )
-                        if axis in ("X", "x"):
-                            x_val = val
-                        elif axis in ("Y", "y"):
-                            y_val = val
-                        elif axis in ("E", "e"):
-                            e_val = val
-                        elif axis == "F":
-                            last_f_tok = tok
-                        elif axis in _arc_axes:
-                            has_arc_param = True
+                    has_xy_disp = False
+                    if x_val is not None:
+                        if cur_x is None or x_val != cur_x:
+                            has_xy_disp = True
+                        cur_x = x_val
+                    if y_val is not None:
+                        if not has_xy_disp and (cur_y is None or y_val != cur_y):
+                            has_xy_disp = True
+                        cur_y = y_val
 
-                    if xyz_relative:
-                        has_xy_disp = (x_val is not None and x_val != 0.0) or (
-                            y_val is not None and y_val != 0.0
-                        )
-                        if x_val is not None:
-                            cur_x = (cur_x if cur_x is not None else 0.0) + x_val
-                        if y_val is not None:
-                            cur_y = (cur_y if cur_y is not None else 0.0) + y_val
-                    else:
-                        has_xy_disp = False
-                        if x_val is not None:
-                            if cur_x is None or x_val != cur_x:
-                                has_xy_disp = True
-                            cur_x = x_val
-                        if y_val is not None:
-                            if not has_xy_disp and (cur_y is None or y_val != cur_y):
-                                has_xy_disp = True
-                            cur_y = y_val
-
-                    if e_val is None:
-                        continue
-                    if is_relative_e:
-                        delta_e = e_val
-                        in_e += e_val
-                    else:
-                        delta_e = e_val - in_e
-                        in_e = e_val
+                if e_val is None:
+                    continue
+                if is_relative_e:
+                    delta_e = e_val
+                    in_e += e_val
+                else:
+                    delta_e = e_val - in_e
+                    in_e = e_val
 
                 is_arc = is_arc_cmd and has_arc_param
                 if (
