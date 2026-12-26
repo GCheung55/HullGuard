@@ -55,6 +55,30 @@ class TestPartitionZSegments:
         assert len(segs) == 2
         assert [len(segs[0]), len(segs[1])] == [4, 1]
 
+    def test_single_layer_returns_single_segment(self) -> None:
+        stats = [make_layer(0, z_height=0.2)]
+        segs = partition_z_segments(stats)
+        assert len(segs) == 1
+        assert [s.index for s in segs[0]] == [0]
+
+    def test_leading_and_all_none_z_height_stay_single_segment(self) -> None:
+        leading_none = [
+            LayerStats(0, None, 0.2, 0.0, 0.0, 0.0, 0.0),
+            make_layer(1, z_height=0.4),
+            make_layer(2, z_height=0.6),
+        ]
+        segs = partition_z_segments(leading_none)
+        assert len(segs) == 1
+        assert [s.index for s in segs[0]] == [0, 1, 2]
+
+        all_none = [
+            LayerStats(0, None, 0.2, 0.0, 0.0, 0.0, 0.0),
+            LayerStats(1, None, 0.2, 0.0, 0.0, 0.0, 0.0),
+        ]
+        all_none_segs = partition_z_segments(all_none)
+        assert len(all_none_segs) == 1
+        assert [s.index for s in all_none_segs[0]] == [0, 1]
+
 
 class TestDetectTransitionLayers:
     def test_bottom_shell_never_flagged(self) -> None:
