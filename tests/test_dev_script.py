@@ -6,6 +6,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -345,3 +346,12 @@ def test_dev_parser_subcommands_and_flags() -> None:
 
     assert parser.parse_args(["check-docs"]).command == "check-docs"
     assert dev.main(["install-orca"]) == 2
+
+
+def test_pyproject_uses_pep639_license_metadata_without_deprecated_classifier() -> None:
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    project = pyproject["project"]
+
+    assert project["license"] == "AGPL-3.0-or-later"
+    assert "LICENSE" in project["license-files"]
+    assert not any(c.startswith("License ::") for c in project["classifiers"])
