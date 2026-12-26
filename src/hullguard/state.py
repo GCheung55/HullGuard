@@ -24,29 +24,6 @@ class MotionStep(NamedTuple):
     is_extruding_xy: bool
 
 
-def apply_motion_xy(state: RewriteState, params: Mapping[str, float]) -> bool:
-    """Evaluate XY displacement and update `state.cur_x` / `state.cur_y` on `G0`-`G3`."""
-    x_val = params.get("X")
-    y_val = params.get("Y")
-
-    if state.xyz_relative:
-        has_xy_disp = (x_val is not None and x_val != 0.0) or (y_val is not None and y_val != 0.0)
-        if x_val is not None:
-            state.cur_x = (state.cur_x if state.cur_x is not None else 0.0) + x_val
-        if y_val is not None:
-            state.cur_y = (state.cur_y if state.cur_y is not None else 0.0) + y_val
-        return has_xy_disp
-
-    has_xy_disp = (x_val is not None and (state.cur_x is None or x_val != state.cur_x)) or (
-        y_val is not None and (state.cur_y is None or y_val != state.cur_y)
-    )
-    if x_val is not None:
-        state.cur_x = x_val
-    if y_val is not None:
-        state.cur_y = y_val
-    return has_xy_disp
-
-
 class GCodeStateMachine:
     """Shared modal, coordinate, and directive state machine wrapping `RewriteState`."""
 

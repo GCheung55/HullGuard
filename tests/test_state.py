@@ -16,7 +16,6 @@ from hullguard.state import (
     MOTION_COMMANDS,
     GCodeStateMachine,
     MotionStep,
-    apply_motion_xy,
 )
 
 
@@ -145,21 +144,21 @@ class TestCommentDirectivesAndLayerReset:
 
 class TestMotionEvaluation:
     def test_absolute_and_relative_xyz_motion_displacement(self) -> None:
-        state = RewriteState()
+        machine = GCodeStateMachine(track_output_e=False)
         # First move from unknown XY counts as displacement
-        assert apply_motion_xy(state, {"X": 10.0, "Y": 20.0}) is True
-        assert state.cur_x == 10.0
-        assert state.cur_y == 20.0
+        assert machine.apply_motion("G0", {"X": 10.0, "Y": 20.0}).has_xy_disp is True
+        assert machine.state.cur_x == 10.0
+        assert machine.state.cur_y == 20.0
 
         # Same absolute coordinates -> no displacement
-        assert apply_motion_xy(state, {"X": 10.0, "Y": 20.0}) is False
+        assert machine.apply_motion("G0", {"X": 10.0, "Y": 20.0}).has_xy_disp is False
 
         # Switch to relative XYZ
-        state.xyz_relative = True
-        assert apply_motion_xy(state, {"X": 0.0, "Y": 0.0}) is False
-        assert apply_motion_xy(state, {"X": 2.5}) is True
-        assert state.cur_x == pytest.approx(12.5)
-        assert state.cur_y == pytest.approx(20.0)
+        machine.apply_modal_or_reset("G91", {})
+        assert machine.apply_motion("G0", {"X": 0.0, "Y": 0.0}).has_xy_disp is False
+        assert machine.apply_motion("G0", {"X": 2.5}).has_xy_disp is True
+        assert machine.state.cur_x == pytest.approx(12.5)
+        assert machine.state.cur_y == pytest.approx(20.0)
 
     def test_g0_g1_absolute_and_relative_extrusion(self) -> None:
         machine = GCodeStateMachine(track_output_e=False)
@@ -291,12 +290,15 @@ class TestMotionEvaluation:
         assert step_no_xy.has_xy_disp is False
         assert step_no_xy.is_extruding_xy is False
 
-        # Standalone apply_motion_xy partial X/Y/empty updates
-        st = RewriteState()
-        assert apply_motion_xy(st, {}) is False
-        assert apply_motion_xy(st, {"Y": 5.0}) is True
-        assert st.cur_x is None
-        assert st.cur_y == pytest.approx(5.0)
-        st.xyz_relative = True
-        assert apply_motion_xy(st, {"Y": 1.0}) is True
-        assert st.cur_y == pytest.approx(6.0)
+        # Empty and partial Y-only updates from unknown coordinates
+        partial = GCodeStateMachine(track_output_e=False)
+        assert partial.apply_motion("G0", {}).has_xy_disp is False
+        assert partial.state.cur_x is None
+        assert partial.state.cur_y is None
+        assert partial.apply_motion("G0", {"Y": 5.0}).has_xy_disp is True
+        assert partial.state.cur_x is None
+        assert partial.state.cur_y == pytest.approx(5.0)
+        partial.apply_modal_or_reset("G91", {})
+        assert partial.apply_motion("G0", {"Y": 1.0}).has_xy_disp is True
+        assert partial.state.cur_x is None
+        assert partial.state.cur_y == pytest.approx(6.0)
