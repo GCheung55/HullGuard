@@ -40,8 +40,9 @@ def _flush_lazy_motion_state(
     last_x_line: str | None,
     last_y_line: str | None,
     last_e_line: str | None,
+    rel_e_accum: float = 0.0,
 ) -> None:
-    if last_x_line is None and last_y_line is None and last_e_line is None:
+    if last_x_line is None and last_y_line is None and last_e_line is None and rel_e_accum == 0.0:
         return
 
     parsed_cache: dict[str, ParsedLine] = {}
@@ -67,6 +68,9 @@ def _flush_lazy_motion_state(
             e_offset = state.out_e - state.in_e
             state.in_e = e_val
             state.out_e = e_val + e_offset
+    if rel_e_accum != 0.0 and state.extrusion_mode is ExtrusionMode.RELATIVE:
+        state.in_e += rel_e_accum
+        state.out_e += rel_e_accum
 
 
 def _can_enter_tail_passthrough(
@@ -141,14 +145,136 @@ def _replace_param_token(code: str, letter: str, formatted_val: str) -> str:
             re.IGNORECASE,
         )
         _PARAM_RE_CACHE[letter] = pattern
+    finite_matches: list[re.Match[str]] = []
     for match in pattern.finditer(code):
         try:
             val = float(match.group(1))
         except ValueError:
             continue
         if math.isfinite(val):
-            return f"{code[: match.start()]}{letter}{formatted_val}{code[match.end() :]}"
-    return code
+            finite_matches.append(match)
+    if not finite_matches:
+        return code
+    if len(finite_matches) == 1:
+        match = finite_matches[0]
+        return f"{code[: match.start()]}{letter}{formatted_val}{code[match.end() :]}"
+    parts: list[str] = []
+    cursor = 0
+    for dup in finite_matches[:-1]:
+        parts.append(code[cursor : dup.start() - 1])
+        cursor = dup.end()
+    last = finite_matches[-1]
+    parts.append(code[cursor : last.start()])
+    parts.append(f"{letter}{formatted_val}")
+    parts.append(code[last.end() :])
+    return "".join(parts)
+
+
+def _scan_fast_motion_params(
+    code_part: str,
+    *,
+    need_e: bool = False,
+) -> tuple[bool, float | None, int, int]:
+    """Scan and validate a canonical G0-G3 line without allocating token lists.
+
+    Returns ``(is_valid, e_val, e_start, e_end)``. Uses ASCII space/tab boundaries
+    only (falling back on lone trailing ``\\r`` or non-space/tab whitespace inside
+    numeric tokens) so fast and slow paths stay strictly equivalent.
+    """
+    n = len(code_part)
+    if n > 0 and code_part[n - 1] == "\n":
+        n -= 1
+        if n > 0 and code_part[n - 1] == "\r":
+            n -= 1
+    while n > 0 and code_part[n - 1] in (" ", "\t"):
+        n -= 1
+
+    if "*" in code_part[:n]:
+        star_pos = code_part.rfind("*", 0, n)
+        checksum_part = code_part[star_pos + 1 : n]
+        if not (checksum_part and checksum_part.isascii() and checksum_part.isdigit()):
+            return (False, None, -1, -1)
+        n = star_pos
+        while n > 0 and code_part[n - 1] in (" ", "\t"):
+            n -= 1
+        if "*" in code_part[:n]:
+            return (False, None, -1, -1)
+
+    idx = 0
+    while idx < n and code_part[idx] in (" ", "\t"):
+        idx += 1
+    if idx + 2 > n or code_part[idx] != "G" or code_part[idx + 1] not in ("0", "1", "2", "3"):
+        return (False, None, -1, -1)
+    idx += 2
+    if idx < n and code_part[idx] not in (" ", "\t"):
+        return (False, None, -1, -1)
+
+    has_tab = "\t" in code_part[idx:n]
+    e_val: float | None = None
+    e_start = -1
+    e_end = -1
+
+    while idx < n:
+        if not has_tab:
+            if code_part[idx] == " ":
+                idx += 1
+                continue
+            tok_start = idx
+            next_space = code_part.find(" ", idx, n)
+            if next_space < 0:
+                tok_end = n
+                idx = n
+            else:
+                tok_end = next_space
+                idx = next_space + 1
+        else:
+            if code_part[idx] in (" ", "\t"):
+                idx += 1
+                continue
+            tok_start = idx
+            tok_end = idx
+            while tok_end < n and code_part[tok_end] not in (" ", "\t"):
+                tok_end += 1
+            idx = tok_end
+
+        if tok_end - tok_start < 2:
+            return (False, None, -1, -1)
+        letter = code_part[tok_start]
+        if not letter.isalpha():
+            return (False, None, -1, -1)
+        num_str = code_part[tok_start + 1 : tok_end]
+        if num_str[0].isspace() or num_str[-1].isspace():
+            return (False, None, -1, -1)
+        try:
+            val = float(num_str)
+        except ValueError:
+            return (False, None, -1, -1)
+        if not (-_INF < val < _INF):
+            return (False, None, -1, -1)
+        if need_e and (letter == "E" or letter == "e"):
+            if e_val is not None:
+                return (False, None, -1, -1)
+            e_val = val
+            e_start = tok_start
+            e_end = tok_end
+
+    return (True, e_val, e_start, e_end)
+
+
+def _validate_fast_motion_params(
+    code_part: str,
+    *,
+    need_e: bool = False,
+) -> tuple[bool, float | None]:
+    """Validate parameter tokens on a fast-path G0-G3 line.
+
+    Returns ``(is_valid, e_val)``. When ``need_e`` is ``True``, ``e_val`` holds the
+    single finite ``E`` parameter value if present, or ``None`` if no ``E`` token
+    appears; duplicate ``E`` tokens return ``(False, None)`` so the caller falls back
+    to ``parse_line()``.
+    """
+    valid, e_val, _, _ = _scan_fast_motion_params(code_part, need_e=need_e)
+    return (valid, e_val)
 
 
 def _shift_e_token_fast(
@@ -159,67 +285,17 @@ def _shift_e_token_fast(
 ) -> str | None:
     """Shift a single canonical E token in ``code_part`` (prefix of ``raw_line``) by ``e_offset``.
 
-    Returns the rewritten line when a single finite E parameter token is found and shifted,
-    or ``None`` when the line has missing, duplicate, malformed, or non-finite E parameters
-    and should fall back to ``parse_line``.
+    Returns the rewritten line when all parameters are valid and a single finite E parameter
+    token is found and shifted, or ``None`` when the line has missing, duplicate, malformed,
+    or non-finite parameters and should fall back to ``parse_line``.
     """
-    pos = code_part.find(" E") if space_e_pos is None else space_e_pos
-    has_tab = "\t" in code_part
-    if pos >= 0:
-        if (
-            code_part.find(" E", pos + 2) >= 0
-            or " e" in code_part
-            or (has_tab and ("\tE" in code_part or "\te" in code_part))
-        ):
-            return None
-        e_start = pos + 1
-    else:
-        e_start = -1
-        for sep in (" e", "\tE", "\te"):
-            p = code_part.find(sep)
-            if p >= 0:
-                if e_start >= 0 or code_part.find(sep, p + 2) >= 0:
-                    return None
-                e_start = p + 1
-        if e_start < 0:
-            return None
-
-    val_start = e_start + 1
-    end = code_part.find(" ", val_start)
-    if end < 0:
-        end = len(code_part)
-        if end > val_start and raw_line[end - 1] == "\n":
-            end -= 1
-            if end > val_start and raw_line[end - 1] == "\r":
-                end -= 1
-
-    tok = raw_line[val_start:end]
-    if has_tab and "\t" in tok:
-        end = val_start + tok.find("\t")
-        tok = raw_line[val_start:end]
-
-    try:
-        e_val = float(tok)
-    except ValueError:
-        star_pos = tok.find("*")
-        if star_pos < 0:
-            return None
-        end = val_start + star_pos
-        checksum_part = code_part[end + 1 :].rstrip(" \t\r\n")
-        if not (checksum_part and checksum_part.isascii() and checksum_part.isdigit()):
-            return None
-        try:
-            e_val = float(raw_line[val_start:end])
-        except ValueError:
-            return None
-
-    if not (-_INF < e_val < _INF):
+    valid, e_val, e_start, e_end = _scan_fast_motion_params(code_part, need_e=True)
+    if not valid or e_val is None:
         return None
-
     shifted = e_val + e_offset
     if -1e-9 < shifted < 1e-9:
         shifted = 0.0
-    return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[end:]}"
+    return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[e_end:]}"
 
 
 def _rewrite_target_move_fast(
@@ -405,6 +481,8 @@ def rewrite_stream(
     last_x_line: str | None = None
     last_y_line: str | None = None
     last_e_line: str | None = None
+    rel_e_accum = 0.0
+    last_yielded = ""
 
     sentinel_line = f"; HULLGUARD_APPLIED v{version} cfg={cfg.config_hash()}{line_ending}"
     target_solid_set = {t.casefold() for t in cfg.target_solid_types}
@@ -426,6 +504,8 @@ def rewrite_stream(
         if in_thumbnail:
             if is_thumbnail_end_line(raw_line):
                 in_thumbnail = False
+            if raw_line:
+                last_yielded = raw_line
             yield raw_line
             continue
         if raw_line:
@@ -436,6 +516,7 @@ def rewrite_stream(
                 and is_thumbnail_start_line(raw_line)
             ):
                 in_thumbnail = True
+                last_yielded = raw_line
                 yield raw_line
                 continue
         else:
@@ -450,6 +531,9 @@ def rewrite_stream(
             is_abs_e = state.extrusion_mode is abs_mode
             e_offset = state.out_e - state.in_e if is_abs_e else 0.0
             has_offset = is_abs_e and (e_offset > 1e-6 or e_offset < -1e-6)
+            needs_rel_e_track = (not is_abs_e) and not (
+                layer_idx < num_layers and layer_idx > last_absolute_e_layer
+            )
             fallback_line: str | None = None
 
             for cur_line in itertools.chain((raw_line,), line_iter):
@@ -471,14 +555,33 @@ def rewrite_stream(
                                 fallback_line = cur_line
                                 break
                             last_e_line = cur_line
+                            if local_g92_mode:
+                                state.needs_m82_resync = True
                         else:
+                            valid, _ = _validate_fast_motion_params(code_part)
+                            if not valid:
+                                fallback_line = cur_line
+                                break
                             out_line = cur_line
                         if "X" in code_part or "x" in code_part:
                             last_x_line = cur_line
                         if "Y" in code_part or "y" in code_part:
                             last_y_line = cur_line
+                        last_yielded = out_line
                         yield out_line
                         continue
+                    if needs_rel_e_track:
+                        valid, rel_e_val = _validate_fast_motion_params(code_part, need_e=True)
+                        if not valid:
+                            fallback_line = cur_line
+                            break
+                        if rel_e_val is not None:
+                            rel_e_accum += rel_e_val
+                    else:
+                        valid, _ = _validate_fast_motion_params(code_part)
+                        if not valid:
+                            fallback_line = cur_line
+                            break
                     if "X" in code_part or "x" in code_part:
                         last_x_line = cur_line
                     if "Y" in code_part or "y" in code_part:
@@ -490,6 +593,7 @@ def rewrite_stream(
                         or "\te" in code_part
                     ):
                         last_e_line = cur_line
+                    last_yielded = cur_line
                     yield cur_line
                     continue
 
@@ -500,6 +604,7 @@ def rewrite_stream(
                 first = cur_line[0]
                 stripped = cur_line.lstrip() if first.isspace() else cur_line
                 if not stripped:
+                    last_yielded = cur_line
                     yield cur_line
                     continue
 
@@ -507,7 +612,20 @@ def rewrite_stream(
                 if c0 == ";":
                     if is_thumbnail_start_line(stripped):
                         in_thumbnail = True
+                        last_yielded = cur_line
                         yield cur_line
+                        break
+                    if state.needs_m82_resync and stripped[1:].lstrip().startswith(
+                        (
+                            "LAYER_CHANGE",
+                            "CHANGE_LAYER",
+                            "TYPE",
+                            "FEATURE",
+                            "CP TOOLCHANGE START",
+                            "EXECUTABLE_BLOCK_END",
+                        )
+                    ):
+                        fallback_line = cur_line
                         break
                     if is_layer_change_line(stripped):
                         layer_idx += 1
@@ -515,15 +633,29 @@ def rewrite_stream(
                         current_layer_mult = flagged_map.get(layer_idx)
                         target_mult = None
                         if current_layer_mult is not None:
-                            _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line)
+                            _flush_lazy_motion_state(
+                                state, last_x_line, last_y_line, last_e_line, rel_e_accum
+                            )
                             last_x_line = None
                             last_y_line = None
                             last_e_line = None
+                            rel_e_accum = 0.0
+                        else:
+                            needs_rel_e_track = (not is_abs_e) and not (
+                                layer_idx < num_layers and layer_idx > last_absolute_e_layer
+                            )
+                            if not needs_rel_e_track and rel_e_accum != 0.0:
+                                state.in_e += rel_e_accum
+                                state.out_e += rel_e_accum
+                                rel_e_accum = 0.0
+                        last_yielded = cur_line
                         yield cur_line
                         if cfg.emit_debug_comments:
-                            yield _format_debug_comment(
+                            dbg_line = _format_debug_comment(
                                 layer_idx, layer_stats, current_layer_mult, line_ending
                             )
+                            last_yielded = dbg_line
+                            yield dbg_line
                         if current_layer_mult is not None:
                             break
                         if _can_enter_tail_passthrough(
@@ -538,6 +670,7 @@ def rewrite_stream(
                             )
                             return
                         continue
+                    last_yielded = cur_line
                     yield cur_line
                     continue
 
@@ -566,14 +699,33 @@ def rewrite_stream(
                                 fallback_line = cur_line
                                 break
                             last_e_line = cur_line
+                            if local_g92_mode:
+                                state.needs_m82_resync = True
                         else:
+                            valid, _ = _validate_fast_motion_params(code_part)
+                            if not valid:
+                                fallback_line = cur_line
+                                break
                             out_line = cur_line
                         if "X" in code_part or "x" in code_part:
                             last_x_line = cur_line
                         if "Y" in code_part or "y" in code_part:
                             last_y_line = cur_line
+                        last_yielded = out_line
                         yield out_line
                         continue
+                    if needs_rel_e_track:
+                        valid, rel_e_val = _validate_fast_motion_params(code_part, need_e=True)
+                        if not valid:
+                            fallback_line = cur_line
+                            break
+                        if rel_e_val is not None:
+                            rel_e_accum += rel_e_val
+                    else:
+                        valid, _ = _validate_fast_motion_params(code_part)
+                        if not valid:
+                            fallback_line = cur_line
+                            break
                     if "X" in code_part or "x" in code_part:
                         last_x_line = cur_line
                     if "Y" in code_part or "y" in code_part:
@@ -585,6 +737,7 @@ def rewrite_stream(
                         or "\te" in code_part
                     ):
                         last_e_line = cur_line
+                    last_yielded = cur_line
                     yield cur_line
                     continue
 
@@ -597,6 +750,7 @@ def rewrite_stream(
                     )
                 )
                 if not needs_parse:
+                    last_yielded = cur_line
                     yield cur_line
                     continue
 
@@ -606,10 +760,11 @@ def rewrite_stream(
             if fallback_line is None:
                 continue
             raw_line = fallback_line
-            _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line)
+            _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line, rel_e_accum)
             last_x_line = None
             last_y_line = None
             last_e_line = None
+            rel_e_accum = 0.0
         elif layer_idx >= 0 and not state.xyz_relative:
             if not raw_line:
                 yield raw_line
@@ -620,6 +775,7 @@ def rewrite_stream(
             else:
                 stripped = raw_line.lstrip() if first_ch.isspace() else raw_line
                 if not stripped:
+                    last_yielded = raw_line
                     yield raw_line
                     continue
                 c0 = stripped[0]
@@ -636,12 +792,14 @@ def rewrite_stream(
                             is_arc_cmd=stripped[1] != "1",
                         )
                         if out_line is not None:
+                            last_yielded = out_line
                             yield out_line
                             continue
                     elif not (
                         c0 in ("G", "g", "N", "n")
                         or (c0 in ("M", "m") and len(stripped) >= 2 and stripped[1] in ("8", "0"))
                     ):
+                        last_yielded = raw_line
                         yield raw_line
                         continue
                 elif c0 == "G" and (
@@ -655,6 +813,8 @@ def rewrite_stream(
                     code_part = raw_line[: raw_line.find(";")] if ";" in raw_line else raw_line
                     out_line = raw_line
                     has_e = False
+                    valid = True
+                    rel_e_val = None
                     if state.extrusion_mode is abs_mode:
                         space_e_pos = code_part.find(" E")
                         has_e = (
@@ -669,13 +829,31 @@ def rewrite_stream(
                                 out_line = _shift_e_token_fast(
                                     raw_line, code_part, e_offset, space_e_pos
                                 )
-                    if out_line is not None:
+                                valid = out_line is not None
+                                if valid and local_g92_mode:
+                                    state.needs_m82_resync = True
+                            else:
+                                valid, _ = _validate_fast_motion_params(code_part)
+                        else:
+                            valid, _ = _validate_fast_motion_params(code_part)
+                    else:
+                        needs_rel_e_track = not (
+                            layer_idx < num_layers and layer_idx > last_absolute_e_layer
+                        )
+                        if needs_rel_e_track:
+                            valid, rel_e_val = _validate_fast_motion_params(code_part, need_e=True)
+                        else:
+                            valid, _ = _validate_fast_motion_params(code_part)
+                    if valid and out_line is not None:
+                        if rel_e_val is not None:
+                            rel_e_accum += rel_e_val
                         if "X" in code_part or "x" in code_part:
                             last_x_line = raw_line
                         if "Y" in code_part or "y" in code_part:
                             last_y_line = raw_line
                         if has_e:
                             last_e_line = raw_line
+                        last_yielded = out_line
                         yield out_line
                         continue
                 else:
@@ -688,18 +866,22 @@ def rewrite_stream(
                         )
                     )
                     if not needs_parse:
+                        last_yielded = raw_line
                         yield raw_line
                         continue
 
-            _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line)
+            _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line, rel_e_accum)
             last_x_line = None
             last_y_line = None
             last_e_line = None
+            rel_e_accum = 0.0
 
         parsed = parse_line(raw_line)
 
         if _should_flush_local_g92(parsed, state, cfg, effective_target_solid):
-            yield f"G92 E{_norm_zero(state.in_e):.5f}{line_ending}"
+            resync_line = f"G92 E{_norm_zero(state.in_e):.5f}{line_ending}"
+            last_yielded = resync_line
+            yield resync_line
             state.out_e = state.in_e
             state.needs_m82_resync = False
             if counters is not None:
@@ -707,15 +889,21 @@ def rewrite_stream(
 
         if parsed.is_layer_change:
             if not sentinel_emitted:
+                last_yielded = sentinel_line
                 yield sentinel_line
                 sentinel_emitted = True
             layer_idx += 1
             machine.on_layer_change()
             current_layer_mult = flagged_map.get(layer_idx)
             target_mult = None
+            last_yielded = raw_line
             yield raw_line
             if cfg.emit_debug_comments:
-                yield _format_debug_comment(layer_idx, layer_stats, current_layer_mult, line_ending)
+                dbg_line = _format_debug_comment(
+                    layer_idx, layer_stats, current_layer_mult, line_ending
+                )
+                last_yielded = dbg_line
+                yield dbg_line
             if _can_enter_tail_passthrough(
                 layer_idx,
                 max_flagged_layer,
@@ -742,8 +930,11 @@ def rewrite_stream(
                     )
                     else None
                 )
+            if raw_line:
+                last_yielded = raw_line
             yield raw_line
             if layer_idx == -1 and parsed.is_header_block_end and not sentinel_emitted:
+                last_yielded = sentinel_line
                 yield sentinel_line
                 sentinel_emitted = True
             continue
@@ -754,6 +945,7 @@ def rewrite_stream(
             step = machine.apply_motion(cmd, params, pre_layer=(layer_idx == -1))
 
             if layer_idx == -1:
+                last_yielded = raw_line
                 yield raw_line
                 continue
 
@@ -795,12 +987,16 @@ def rewrite_stream(
                     modified = True
 
             if modified:
-                yield f"{new_code}{parsed.comment}{parsed.newline}"
+                out_ln = f"{new_code}{parsed.comment}{parsed.newline}"
+                last_yielded = out_ln
+                yield out_ln
             else:
+                last_yielded = raw_line
                 yield raw_line
             continue
 
         if machine.apply_modal_or_reset(cmd, params):
+            last_yielded = raw_line
             yield raw_line
             if cmd == "G92" and _can_enter_tail_passthrough(
                 layer_idx,
@@ -815,4 +1011,15 @@ def rewrite_stream(
                 return
             continue
 
+        last_yielded = raw_line
         yield raw_line
+
+    if local_g92_mode and state.extrusion_mode is ExtrusionMode.ABSOLUTE and state.needs_m82_resync:
+        _flush_lazy_motion_state(state, last_x_line, last_y_line, last_e_line, rel_e_accum)
+        if last_yielded and not last_yielded.endswith(("\n", "\r")):
+            yield line_ending
+        yield f"G92 E{_norm_zero(state.in_e):.5f}{line_ending}"
+        state.out_e = state.in_e
+        state.needs_m82_resync = False
+        if counters is not None:
+            counters.g92_resyncs_emitted += 1

@@ -1445,3 +1445,57 @@ class TestCanonicalG1FastPath:
             analyze_stream_with_header(
                 _force_slow_path_lines([*prefix, bad_arc]), HullGuardConfig()
             )
+
+
+class TestAnalyzerRewriterParityIssue106:
+    def test_m83_to_m82_and_duplicate_e_pass1_pass2_parity(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X0 Y0 F3000\n",
+            "G1 X10 Y0 E5.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X30 Y0 E20.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X40 Y0 E10.0\n",
+            "M82\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X50 Y0 E55.0\n",
+        ]
+        analysis = analyze_stream_with_header(lines, cfg)
+        assert analysis.skip_reason is None
+        assert [s.uses_absolute_e for s in analysis.stats] == [False, False, True, True]
+        assert analysis.stats[0].sparse_infill_e == pytest.approx(5.0)
+        assert analysis.stats[1].solid_infill_e == pytest.approx(20.0)
+        assert analysis.stats[2].sparse_infill_e == pytest.approx(10.0)
+        assert analysis.stats[3].solid_infill_e == pytest.approx(20.0)
+
+        out = list(rewrite_stream(lines, analysis.stats, {1: 0.90, 3: 0.90}, cfg, "1.0.0"))
+        re_analysis = analyze_stream_with_header(out, cfg)
+        assert re_analysis.skip_reason is None
+        assert re_analysis.stats[1].solid_infill_e == pytest.approx(18.0, abs=1e-4)
+        assert re_analysis.stats[3].solid_infill_e == pytest.approx(18.0, abs=1e-4)
+
+        dup_lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X10 Y10 E5.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G01 X20 Y10 E10.0 E25.0 F3000\n",
+        ]
+        dup_stats, skip_reason = analyze_stream(dup_lines, cfg)
+        assert skip_reason is None
+        assert dup_stats[1].solid_infill_e == pytest.approx(20.0)
+        dup_out = list(rewrite_stream(dup_lines, dup_stats, {1: 0.90}, cfg, "1.0.0"))
+        assert "G01 X20 Y10 E23.00000 F3000\n" in dup_out
+        re_dup_stats, re_skip = analyze_stream(dup_out, cfg)
+        assert re_skip is None
+        assert re_dup_stats[1].solid_infill_e == pytest.approx(18.0, abs=1e-4)
