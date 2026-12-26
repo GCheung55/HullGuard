@@ -236,6 +236,109 @@ def analyze_stream_with_header(
                             parsed_travel = True
                     except ValueError:
                         pass
+                elif is_arc_cmd:
+                    if (
+                        n_parts == 6
+                        and parts[0][0] == "X"
+                        and parts[1][0] == "Y"
+                        and parts[2][0] == "I"
+                        and parts[3][0] == "J"
+                        and parts[4][0] == "E"
+                        and parts[5][0] == "F"
+                    ):
+                        t0, t1, t2, t3, t4, t5 = parts
+                        try:
+                            xv = _float(t0[1:])
+                            yv = _float(t1[1:])
+                            iv = _float(t2[1:])
+                            jv = _float(t3[1:])
+                            ev = _float(t4[1:])
+                            if (
+                                _neg_inf < xv < _inf
+                                and _neg_inf < yv < _inf
+                                and _neg_inf < iv < _inf
+                                and _neg_inf < jv < _inf
+                                and _neg_inf < ev < _inf
+                            ):
+                                if t5 == last_f_tok:
+                                    parsed_fast = True
+                                    has_arc_param = True
+                                else:
+                                    fv = _float(t5[1:])
+                                    if _neg_inf < fv < _inf:
+                                        last_f_tok = t5
+                                        parsed_fast = True
+                                        has_arc_param = True
+                        except ValueError:
+                            pass
+                    elif n_parts == 5 and parts[0][0] == "X" and parts[1][0] == "Y":
+                        p2_axis = parts[2][0]
+                        if p2_axis == "I" and parts[3][0] == "J" and parts[4][0] == "E":
+                            t0, t1, t2, t3, t4 = parts
+                            try:
+                                xv = _float(t0[1:])
+                                yv = _float(t1[1:])
+                                iv = _float(t2[1:])
+                                jv = _float(t3[1:])
+                                ev = _float(t4[1:])
+                                if (
+                                    _neg_inf < xv < _inf
+                                    and _neg_inf < yv < _inf
+                                    and _neg_inf < iv < _inf
+                                    and _neg_inf < jv < _inf
+                                    and _neg_inf < ev < _inf
+                                ):
+                                    parsed_fast = True
+                                    has_arc_param = True
+                            except ValueError:
+                                pass
+                        elif p2_axis == "R" and parts[3][0] == "E" and parts[4][0] == "F":
+                            t0, t1, t2, t3, t4 = parts
+                            try:
+                                xv = _float(t0[1:])
+                                yv = _float(t1[1:])
+                                rv = _float(t2[1:])
+                                ev = _float(t3[1:])
+                                if (
+                                    _neg_inf < xv < _inf
+                                    and _neg_inf < yv < _inf
+                                    and _neg_inf < rv < _inf
+                                    and _neg_inf < ev < _inf
+                                ):
+                                    if t4 == last_f_tok:
+                                        parsed_fast = True
+                                        has_arc_param = True
+                                    else:
+                                        fv = _float(t4[1:])
+                                        if _neg_inf < fv < _inf:
+                                            last_f_tok = t4
+                                            parsed_fast = True
+                                            has_arc_param = True
+                            except ValueError:
+                                pass
+                    elif (
+                        n_parts == 4
+                        and parts[0][0] == "X"
+                        and parts[1][0] == "Y"
+                        and parts[2][0] == "R"
+                        and parts[3][0] == "E"
+                    ):
+                        t0, t1, t2, t3 = parts
+                        try:
+                            xv = _float(t0[1:])
+                            yv = _float(t1[1:])
+                            rv = _float(t2[1:])
+                            ev = _float(t3[1:])
+                            if (
+                                _neg_inf < xv < _inf
+                                and _neg_inf < yv < _inf
+                                and _neg_inf < rv < _inf
+                                and _neg_inf < ev < _inf
+                            ):
+                                parsed_fast = True
+                                has_arc_param = True
+                        except ValueError:
+                            pass
 
                 if parsed_travel:
                     if xyz_relative:
@@ -266,6 +369,8 @@ def analyze_stream_with_header(
                     y_val: float | None = None
                     e_val: float | None = None
                     for tok in parts:
+                        if tok == last_f_tok:
+                            continue
                         if len(tok) < 2:
                             raise ValueError(
                                 f"Malformed G-code parameter token {tok!r} in line: {raw_line!r}"
@@ -291,6 +396,8 @@ def analyze_stream_with_header(
                             y_val = val
                         elif axis in ("E", "e"):
                             e_val = val
+                        elif axis == "F":
+                            last_f_tok = tok
                         elif axis in _arc_axes:
                             has_arc_param = True
 

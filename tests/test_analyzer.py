@@ -1228,3 +1228,174 @@ class TestCanonicalG1FastPath:
             analyze_stream_with_header([*prefix, bad_g0], HullGuardConfig())
         with pytest.raises(ValueError):
             analyze_stream_with_header(_force_slow_path_lines([*prefix, bad_g0]), HullGuardConfig())
+
+    def test_differential_canonical_arc_unpack_layouts_and_modal_transitions(self) -> None:
+        cfg = HullGuardConfig()
+        lines = [
+            "M82\n",
+            "G90\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.2\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Outer wall\n",
+            # Untracked canonical arcs establishing position and F cache
+            "G2 X10.0 Y10.0 I2.0 J0.0 E1.0 F3000\n",
+            "G3 X15.0 Y10.0 I2.5 J0.0 E2.0 F3000\n",
+            "G2 X20.0 Y10.0 R5.0 E3.0 F4200\n",
+            "G3 X25.0 Y10.0 R5.0 E3.5\n",
+            ";TYPE:Internal solid infill\n",
+            # 6-token X Y I J E F: repeated F, changed F, and full-circle zero-XY-delta
+            "G2 X30.0 Y10.0 I2.5 J0.0 E4.5 F4200\n",  # +1.0
+            "G3 X35.0 Y10.0 I2.5 J0.0 E5.75 F3600\n",  # +1.25
+            "G2 X35.0 Y10.0 I5.0 J0.0 E6.75 F3600\n",  # +1.0 (full circle, zero XY delta)
+            # 5-token X Y I J E: normal and full-circle zero-XY-delta
+            "G3 X40.0 Y10.0 I2.5 J0.0 E7.5\n",  # +0.75
+            "G2 X40.0 Y10.0 I3.0 J0.0 E8.0\n",  # +0.5 (full circle, zero XY delta)
+            # 5-token X Y R E F: repeated F, changed F, and full-circle zero-XY-delta
+            "G2 X45.0 Y10.0 R5.0 E9.0 F3600\n",  # +1.0
+            "G3 X50.0 Y10.0 R5.0 E10.5 F4800\n",  # +1.5
+            "G2 X50.0 Y10.0 R4.0 E11.0 F4800\n",  # +0.5 (full circle, zero XY delta)
+            # 4-token X Y R E: normal and full-circle zero-XY-delta
+            "G3 X55.0 Y10.0 R5.0 E11.75\n",  # +0.75
+            "G2 X55.0 Y10.0 R2.5 E12.25\n",  # +0.5 (full circle, zero XY delta)
+            # G2/G3 without I/J/R must keep has_arc_param=False (zero-XY does not accumulate)
+            "G2 X55.0 Y10.0 E13.0 F4800\n",  # +0.0 (stationary, not an arc)
+            "G3 X55.0 Y10.0 E13.5\n",  # +0.0 (stationary, not an arc)
+            # G1 with I/J/R must keep is_arc=False (zero-XY does not accumulate)
+            "G1 X55.0 Y10.0 I5.0 J0.0 E14.0 F4800\n",  # +0.0
+            "G1 X55.0 Y10.0 R5.0 E14.5\n",  # +0.0
+            # Non-canonical parameter orders / fallback loop reusing & updating last_f_tok
+            "G2 X60.0 Y10.0 J0.0 I2.5 E15.5 F4800\n",  # +1.0 (fallback reuses F4800)
+            "G3 X65.0 Y10.0 E16.5 I2.5 J0.0 F5400\n",  # +1.0 (fallback updates cache to F5400)
+            "G2 X70.0 Y10.0 I2.5 J0.0 E17.5 F5400\n",  # +1.0 (fast path hits cached F5400)
+            "G2 X75.0 Y10.0 I2.5 J0.0 K0.0 E18.25 f5400\n",  # +0.75 (lowercase f uncached)
+            "G2 X77.5 Y10.0 J0.0 I1.25 E18.5\n",  # +0.25 (5-tok non-canonical order fallback)
+            "G3\tX80.0\tY10.0\tI2.5\tJ0.0\tE19.0\tF5400 ; tab + inline comment\n",  # +0.5
+            # G92 resets followed by canonical arcs
+            "G92 E0.0\n",
+            "G2 X85.0 Y10.0 I2.5 J0.0 E1.25 F5400\n",  # +1.25
+            "G92 X0.0 Y0.0\n",
+            "G3 X0.0 Y0.0 R3.0 E2.0 F5400\n",  # +0.75 (full circle at reset origin)
+            # Wipe block with canonical arcs (updates state without accumulating)
+            ";WIPE_START\n",
+            "G2 X2.0 Y0.0 I1.0 J0.0 E2.5 F5400\n",
+            "G3 X4.0 Y0.0 R2.0 E3.0\n",
+            ";WIPE_END\n",
+            "G2 X8.0 Y0.0 I2.0 J0.0 E4.0 F5400\n",  # +1.0
+            # Retraction / zero-E arc (updates in_e without accumulating)
+            "G3 X10.0 Y0.0 I1.0 J0.0 E3.5 F5400\n",
+            # Switch to relative XYZ (G91) + relative E (M83)
+            "G91\n",
+            "M83\n",
+            "G2 X0.0 Y0.0 I3.0 J0.0 E0.5 F5400\n",  # +0.5 (relative full circle, 6-tok)
+            "G3 X0.0 Y0.0 I3.0 J0.0 E0.25\n",  # +0.25 (relative full circle, 5-tok IJ)
+            "G2 X0.0 Y0.0 R3.0 E0.5 F3600\n",  # +0.5 (relative full circle, 5-tok R F)
+            "G3 X0.0 Y0.0 R3.0 E0.25\n",  # +0.25 (relative full circle, 4-tok R)
+            "G2 X5.0 Y0.0 I2.5 J0.0 E0.75 F3600\n",  # +0.75
+            # Switch back to G90 + M82
+            "G90\n",
+            "M82\n",
+            "G92 E10.0\n",
+            "G3 X20.0 Y0.0 R5.0 E11.5 F3600\n",  # +1.5
+            ";LAYER_CHANGE\n",
+            ";Z:0.4\n",
+            ";HEIGHT:0.2\n",
+            "M83\n",
+            ";TYPE:Sparse infill\n",
+            "G2 X30.0 Y0.0 I5.0 J0.0 E1.25 F3600\n",  # +1.25
+            "G3 X40.0 Y0.0 R5.0 E0.75\n",  # +0.75
+        ]
+
+        fast_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+
+        assert fast_result == slow_result
+        assert len(fast_result.stats) == 2
+        assert fast_result.stats[0].solid_infill_e == pytest.approx(20.0)
+        assert fast_result.stats[1].sparse_infill_e == pytest.approx(2.0)
+
+    @pytest.mark.parametrize(
+        "bad_arc",
+        [
+            # 6-token X Y I J E F malformed / non-finite tokens (after cached valid F3000)
+            "G2 X10 Y20 I1 J0 E1.0 Fbad\n",
+            "G2 X10 Y20 I1 J0 E1.0 Fnan\n",
+            "G2 X10 Y20 I1 J0 E1.0 Finf\n",
+            "G2 X10 Y20 I1 J0 E1.0 F-inf\n",
+            "G2 X10 Y20 I1 J0 E1.0 F\n",
+            "G2 X10 Y20 I1 J0 Enan F3000\n",
+            "G2 X10 Y20 I1 J0 Einf F3000\n",
+            "G2 X10 Y20 I1 J0 Ebad F3000\n",
+            "G2 X10 Y20 I1 J0 E F3000\n",
+            "G2 X10 Y20 Inan J0 E1.0 F3000\n",
+            "G2 X10 Y20 Iinf J0 E1.0 F3000\n",
+            "G2 X10 Y20 Ibad J0 E1.0 F3000\n",
+            "G2 X10 Y20 I J0 E1.0 F3000\n",
+            "G3 X10 Y20 I1 Jnan E1.0 F3000\n",
+            "G3 X10 Y20 I1 J-inf E1.0 F3000\n",
+            "G3 X10 Y20 I1 Jbad E1.0 F3000\n",
+            "G3 X10 Y20 I1 J E1.0 F3000\n",
+            "G3 Xnan Y20 I1 J0 E1.0 F3000\n",
+            "G3 X10 Yinf I1 J0 E1.0 F3000\n",
+            "G3 Xbad Y20 I1 J0 E1.0 F3000\n",
+            # 5-token X Y I J E malformed / non-finite tokens
+            "G2 X10 Y20 I1 J0 Ebad\n",
+            "G2 X10 Y20 I1 J0 Enan\n",
+            "G2 X10 Y20 I1 J0 Einf\n",
+            "G2 X10 Y20 I1 J0 E-inf\n",
+            "G2 X10 Y20 I1 J0 E\n",
+            "G2 X10 Y20 Inan J0 E1.0\n",
+            "G2 X10 Y20 I1 Jinf E1.0\n",
+            "G2 X10 Y20 Ibad J0 E1.0\n",
+            "G2 X10 Y20 I1 J E1.0\n",
+            "G3 Xnan Y20 I1 J0 E1.0\n",
+            "G3 X10 Y-inf I1 J0 E1.0\n",
+            # 5-token X Y R E F malformed / non-finite tokens (after cached valid F3000)
+            "G2 X10 Y20 R5 E1.0 Fbad\n",
+            "G2 X10 Y20 R5 E1.0 Fnan\n",
+            "G2 X10 Y20 R5 E1.0 Finf\n",
+            "G2 X10 Y20 R5 E1.0 F-inf\n",
+            "G2 X10 Y20 R5 E1.0 F\n",
+            "G2 X10 Y20 Rnan E1.0 F3000\n",
+            "G2 X10 Y20 Rinf E1.0 F3000\n",
+            "G2 X10 Y20 R-inf E1.0 F3000\n",
+            "G2 X10 Y20 Rbad E1.0 F3000\n",
+            "G2 X10 Y20 R E1.0 F3000\n",
+            "G3 X10 Y20 R5 Enan F3000\n",
+            "G3 X10 Y20 R5 Ebad F3000\n",
+            "G3 Xnan Y20 R5 E1.0 F3000\n",
+            "G3 X10 Yinf R5 E1.0 F3000\n",
+            # 4-token X Y R E malformed / non-finite tokens
+            "G2 X10 Y20 Rnan E1.0\n",
+            "G2 X10 Y20 Rinf E1.0\n",
+            "G2 X10 Y20 R-inf E1.0\n",
+            "G2 X10 Y20 Rbad E1.0\n",
+            "G2 X10 Y20 R E1.0\n",
+            "G3 X10 Y20 R5 Enan\n",
+            "G3 X10 Y20 R5 Einf\n",
+            "G3 X10 Y20 R5 Ebad\n",
+            "G3 X10 Y20 R5 E\n",
+            "G3 Xnan Y20 R5 E1.0\n",
+            "G3 X10 Y-inf R5 E1.0\n",
+            # Fallback-loop malformed F after cached valid F3000
+            "G2 X10 Y20 J0 I1 E1.0 Fbad\n",
+            "G2 X10 Y20 J0 I1 E1.0 Fnan\n",
+            "G2 X10 Y20 J0 I1 E1.0 F\n",
+        ],
+    )
+    def test_canonical_arc_layouts_invalid_after_cached_f_raises_value_error(
+        self, bad_arc: str
+    ) -> None:
+        prefix = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X1.0 Y1.0 E0.5 F3000\n",
+            "G2 X2.0 Y1.0 I0.5 J0.0 E0.5 F3000\n",
+        ]
+        with pytest.raises(ValueError):
+            analyze_stream_with_header([*prefix, bad_arc], HullGuardConfig())
+        with pytest.raises(ValueError):
+            analyze_stream_with_header(
+                _force_slow_path_lines([*prefix, bad_arc]), HullGuardConfig()
+            )
