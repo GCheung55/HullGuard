@@ -356,3 +356,69 @@ def test_runtime_errors_and_sandbox_permission_error_return_recoverable_error(
     assert res_perm.kind == "failure"
     assert res_perm.error_code is _FakePluginResult.RecoverableError
     assert valid.read_bytes() == orig
+
+
+def test_non_orca_import_errors_propagate(monkeypatch: pytest.MonkeyPatch) -> None:
+    import builtins
+
+    import hullguard
+
+    orig_import = builtins.__import__
+    try:
+        for exc_to_raise, should_raise in [
+            (ModuleNotFoundError("No module named 'orca.slicing'", name="orca.slicing"), False),
+            (
+                ModuleNotFoundError("No module named 'missing_internal'", name="missing_internal"),
+                True,
+            ),
+            (ImportError("cannot import name 'Step'"), True),
+        ]:
+
+            def _fake_import(
+                name: str,
+                _globals: Any = None,
+                _locals: Any = None,
+                fromlist: Any = (),
+                level: int = 0,
+                *,
+                _exc: BaseException = exc_to_raise,
+            ) -> Any:
+                if name == "hullguard.orca_plugin":
+                    raise _exc
+                return orig_import(name, _globals, _locals, fromlist, level)
+
+            with monkeypatch.context() as mp:
+                mp.delitem(sys.modules, "hullguard.orca_plugin", raising=False)
+                mp.setattr(builtins, "__import__", _fake_import)
+                if should_raise:
+                    with pytest.raises(type(exc_to_raise)):
+                        importlib.reload(hullguard)
+                else:
+                    importlib.reload(hullguard)
+                    assert "HullGuardCapability" not in hullguard.__all__
+                    assert "HullGuardPlugin" not in hullguard.__all__
+    finally:
+        sys.modules.pop("hullguard.orca_plugin", None)
+        importlib.reload(hullguard)
+
+
+def test_recursion_error_on_nested_json_returns_recoverable_error(
+    mock_orca: types.SimpleNamespace,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "nested_cfg.gcode"
+    shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+    orig = target.read_bytes()
+
+    def _raise_recursion(*_args: Any, **_kwargs: Any) -> Any:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(mock_orca.plugin_mod.json, "loads", _raise_recursion)
+
+    cap = mock_orca.plugin_mod.HullGuardCapability("{}")
+    res = cap.execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(target)))
+    assert res.kind == "failure"
+    assert res.error_code is _FakePluginResult.RecoverableError
+    assert "Malformed or excessively nested configuration JSON" in res.message
+    assert target.read_bytes() == orig

@@ -143,7 +143,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         removed_keys: list[str] = []
         folded_disabled = False
         if args.config_path is not None:
-            parsed_json = json.loads(Path(args.config_path).read_text(encoding="utf-8-sig"))
+            try:
+                parsed_json = json.loads(Path(args.config_path).read_text(encoding="utf-8-sig"))
+            except RecursionError as exc:
+                raise ValueError("Malformed or excessively nested configuration JSON") from exc
             if not isinstance(parsed_json, dict):
                 raise ValueError("Configuration JSON file must contain a top-level object")
             folded_disabled = (
