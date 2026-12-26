@@ -8,6 +8,7 @@ from tests._helpers import REPO_ROOT, load_script_module
 
 ORCA_CLOUD_DOC = REPO_ROOT / "docs" / "orca-cloud.md"
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+DEPENDABOT_CONFIG = REPO_ROOT / ".github" / "dependabot.yml"
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 ORCACLOUD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "publish-orcacloud.yml"
 SETUP_PYTHON_ENV_ACTION = REPO_ROOT / ".github" / "actions" / "setup-python-env" / "action.yml"
@@ -44,11 +45,15 @@ def test_publish_orcacloud_workflow_configures_safe_oidc_publish() -> None:
         '--form-string "metadata=$metadata"',
         '(.release.body // "")[0:4000]',
         "'{status: $status, version, level: .security.level}'",
+        "hullguard-${version}-py3-none-any.whl",
+        "SHA256SUMS.txt",
+        "sha256sum -c",
     ):
         assert required_fragment in workflow, (
             f"Missing {required_fragment!r} in publish-orcacloud.yml"
         )
 
+    assert "hullguard-*-py3-none-any.whl" not in workflow
     assert '-F "metadata=$metadata"' not in workflow
     assert "cat response.json" not in workflow
 
@@ -66,7 +71,9 @@ def test_workflows_use_shared_setup_python_env_action() -> None:
         'default: "--group dev"',
         "enable-cache: true",
         "uv python install",
-        "uv sync",
+        "uv sync --locked",
+        "PYTHON_VERSION: ${{ inputs.python-version }}",
+        "SYNC_ARGS: ${{ inputs.sync-args }}",
     ):
         assert required_fragment in action, (
             f"Missing {required_fragment!r} in .github/actions/setup-python-env/action.yml"
@@ -75,6 +82,31 @@ def test_workflows_use_shared_setup_python_env_action() -> None:
         "setup-python-env/action.yml must pin astral-sh/setup-uv to a 40-char commit SHA "
         "with an inline version comment"
     )
+
+    run_blocks: list[str] = []
+    in_run = False
+    run_indent = 0
+    for line in action.splitlines():
+        run_match = re.match(r"^(\s*)run:\s*(.*)$", line)
+        if run_match:
+            run_indent = len(run_match.group(1))
+            in_run = True
+            if run_match.group(2):
+                run_blocks.append(run_match.group(2))
+            continue
+        if in_run:
+            if not line.strip():
+                continue
+            indent = len(line) - len(line.lstrip())
+            if indent > run_indent:
+                run_blocks.append(line)
+            else:
+                in_run = False
+    for block_line in run_blocks:
+        assert "${{ inputs." not in block_line, (
+            "setup-python-env/action.yml must pass inputs via env:, not interpolate "
+            f"directly in run: ({block_line!r})"
+        )
 
     run_count = len(re.findall(r"(?m)^\s+run:", action))
     bash_shell_count = len(re.findall(r"(?m)^\s+shell:\s+bash\s*$", action))
@@ -124,3 +156,14 @@ def test_github_actions_are_sha_pinned_and_workflows_scope_permissions() -> None
     assert re.search(r"(?m)^permissions:\n  contents: read\s*$", ci_text), (
         "ci.yml must declare top-level permissions: contents: read"
     )
+
+
+def test_dependabot_declares_uv_ecosystem() -> None:
+    assert DEPENDABOT_CONFIG.is_file(), "Missing .github/dependabot.yml"
+    config = DEPENDABOT_CONFIG.read_text(encoding="utf-8")
+    assert 'package-ecosystem: "uv"' in config
+
+
+def test_ci_workflow_runs_mypy_across_tests() -> None:
+    ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "uv run --no-sync mypy src scripts tests" in ci_text

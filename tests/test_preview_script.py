@@ -18,7 +18,12 @@ def test_preview_opens_browser_by_default_and_respects_no_open(
 ) -> None:
     preview = load_script_module("hullguard_preview_script", "scripts/preview_config_ui.py")
     opened_urls: list[str] = []
-    monkeypatch.setattr(webbrowser, "open", lambda url: opened_urls.append(url) or True)
+
+    def _record_open(url: str) -> bool:
+        opened_urls.append(url)
+        return True
+
+    monkeypatch.setattr(webbrowser, "open", _record_open)
 
     out_file = tmp_path / "nested" / "preview.html"
     rc = preview.main(["--out", str(out_file)])

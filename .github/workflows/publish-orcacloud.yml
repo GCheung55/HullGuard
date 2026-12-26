@@ -14,7 +14,6 @@ jobs:
     if: ${{ !github.event.release.prerelease && vars.ORCACLOUD_RELEASE_WORKFLOW_URL != '' }}
     runs-on: ubuntu-latest
     env:
-      PLUGIN_FILES: "dist/hullguard-*-py3-none-any.whl"
       DESCRIPTION_FILE: "docs/orca-cloud.md"
       PUBLISH_URL: ${{ vars.ORCACLOUD_RELEASE_WORKFLOW_URL }}
 
@@ -22,13 +21,17 @@ jobs:
       - name: Check out release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Download built wheel from GitHub Release
+      - name: Download built wheel and checksums from GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          wheel_name="hullguard-${version}-py3-none-any.whl"
           mkdir -p dist
           gh release download "$GITHUB_REF_NAME" \
-            --pattern "hullguard-*-py3-none-any.whl" \
+            --pattern "$wheel_name" \
+            --pattern "SHA256SUMS.txt" \
             --dir dist \
             --clobber
 
@@ -37,6 +40,24 @@ jobs:
           set -euo pipefail
           trap 'rm -f response.json' EXIT
 
+          version="${GITHUB_REF_NAME#v}"
+          wheel_name="hullguard-${version}-py3-none-any.whl"
+          wheel_path="dist/${wheel_name}"
+          if [ ! -f "$wheel_path" ]; then
+            echo "Missing expected wheel: $wheel_path" >&2
+            exit 1
+          fi
+
+          (
+            cd dist
+            expected_line="$(grep -E "^[0-9a-f]{64}  ${wheel_name}\$" SHA256SUMS.txt || true)"
+            if [ -z "$expected_line" ]; then
+              echo "Missing checksum entry for $wheel_name in SHA256SUMS.txt" >&2
+              exit 1
+            fi
+            printf '%s\n' "$expected_line" | sha256sum -c -
+          )
+
           oidc_token="$(curl -fsSL -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=orcacloud" | jq -r '.value')"
           if [ -z "$oidc_token" ] || [ "$oidc_token" = "null" ]; then
@@ -44,7 +65,6 @@ jobs:
             exit 1
           fi
 
-          version="${GITHUB_REF_NAME#v}"
           changelog="$(jq -r '(.release.body // "")[0:4000]' "$GITHUB_EVENT_PATH")"
           metadata="$(jq -cn \
             --arg version "$version" \
@@ -54,15 +74,7 @@ jobs:
             '{version: $version, description: $description, description_path: $description_path}
              + (if $changelog == "" then {} else {changelog: $changelog} end)')"
 
-          args=(--form-string "metadata=$metadata")
-          shopt -s nullglob
-          for file in $PLUGIN_FILES; do
-            args+=(-F "files=@$file")
-          done
-          if [ "${#args[@]}" -eq 1 ]; then
-            echo "No plugin files matched: $PLUGIN_FILES" >&2
-            exit 1
-          fi
+          args=(--form-string "metadata=$metadata" -F "files=@${wheel_path}")
 
           status="$(curl -sS -o response.json -w '%{http_code}' \
             -H "Authorization: Bearer $oidc_token" \
