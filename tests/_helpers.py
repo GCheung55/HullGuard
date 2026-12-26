@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+from typing import Any, NamedTuple
+
+import pytest
 
 from hullguard import LayerStats
 
@@ -47,3 +53,48 @@ def load_script_module(module_name: str, relative_path: str | Path) -> ModuleTyp
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+@dataclass
+class PathOpenCounter:
+    """Mutable counter tracking how many times a target path was opened."""
+
+    count: int = 0
+
+
+@contextmanager
+def count_path_opens(monkeypatch: pytest.MonkeyPatch, target: Path) -> Iterator[PathOpenCounter]:
+    """Patch ``Path.open`` to count opens of ``target`` and restore it on exit."""
+    counter = PathOpenCounter()
+    orig_open = Path.open
+
+    def counting_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == target:
+            counter.count += 1
+        return orig_open(self, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "open", counting_open)
+        yield counter
+
+
+class SkipPathFixtures(NamedTuple):
+    """Shared synthetic files that exercise early-skip paths."""
+
+    layerless: Path
+    m200: Path
+    bgcode: Path
+
+
+def make_skip_path_fixtures(tmp_path: Path) -> SkipPathFixtures:
+    """Write shared synthetic skip-path fixtures into ``tmp_path``."""
+    layerless = tmp_path / "layerless.gcode"
+    layerless.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+
+    m200 = tmp_path / "m200.gcode"
+    m200.write_text("M200 D1.75\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+
+    bgcode = tmp_path / "binary.bgcode"
+    bgcode.write_bytes(b"GCDE\x01\x00\x00\x00payload")
+
+    return SkipPathFixtures(layerless=layerless, m200=m200, bgcode=bgcode)

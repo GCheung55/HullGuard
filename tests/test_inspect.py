@@ -26,7 +26,12 @@ from hullguard import (
     read_3mf_settings,
 )
 from hullguard.cli import main as cli_main
-from tests._helpers import FIXTURES_DIR, make_layer
+from tests._helpers import (
+    FIXTURES_DIR,
+    count_path_opens,
+    make_layer,
+    make_skip_path_fixtures,
+)
 
 
 def _write_synthetic_3mf(
@@ -536,42 +541,23 @@ class TestInspectSinglePassPreflight:
     def test_inspect_gcode_file_opens_input_once_across_file_types(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        layerless = tmp_path / "layerless.gcode"
-        layerless.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+        skip_fixtures = make_skip_path_fixtures(tmp_path)
 
         processed = tmp_path / "processed.gcode"
         shutil.copyfile(FIXTURES_DIR / "benchy_bambu.gcode", processed)
         assert process_gcode_file(processed, HullGuardConfig()).status is PipelineStatus.APPLIED
 
-        m200 = tmp_path / "m200.gcode"
-        m200.write_text("M200 D1.75\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n", encoding="utf-8")
-
-        bgcode = tmp_path / "binary.bgcode"
-        bgcode.write_bytes(b"GCDE\x01\x00\x00\x00payload")
-
         ready = FIXTURES_DIR / "benchy_bambu.gcode"
-        orig_open = Path.open
 
         for target, expected_status in [
-            (layerless, "skipped"),
+            (skip_fixtures.layerless, "skipped"),
             (processed, "already_processed"),
-            (m200, "skipped"),
-            (bgcode, "skipped"),
+            (skip_fixtures.m200, "skipped"),
+            (skip_fixtures.bgcode, "skipped"),
             (ready, "ready"),
         ]:
-            open_count = 0
-
-            def counting_open(
-                self: Path, *args: object, _target: Path = target, **kwargs: object
-            ) -> object:
-                nonlocal open_count
-                if self == _target:
-                    open_count += 1
-                return orig_open(self, *args, **kwargs)  # type: ignore[arg-type]
-
-            monkeypatch.setattr(Path, "open", counting_open)
-            report = inspect_gcode_file(target, HullGuardConfig())
-            monkeypatch.setattr(Path, "open", orig_open)
+            with count_path_opens(monkeypatch, target) as opens:
+                report = inspect_gcode_file(target, HullGuardConfig())
 
             assert report.status == expected_status
-            assert open_count == 1, f"Expected 1 open for {target.name}, got {open_count}"
+            assert opens.count == 1, f"Expected 1 open for {target.name}, got {opens.count}"
