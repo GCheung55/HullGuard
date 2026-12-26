@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from tests._helpers import REPO_ROOT
+from tests._helpers import REPO_ROOT, load_script_module
 
 ORCA_CLOUD_DOC = REPO_ROOT / "docs" / "orca-cloud.md"
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -14,25 +14,14 @@ SETUP_PYTHON_ENV_ACTION = REPO_ROOT / ".github" / "actions" / "setup-python-env"
 
 
 def test_orca_cloud_description_meets_platform_constraints() -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    dev.check_docs(repo_root=REPO_ROOT)
+
     text = ORCA_CLOUD_DOC.read_text(encoding="utf-8")
-    assert 100 <= len(text) <= 10000
     assert "https://github.com/persano/smooth-z-wall-speed-plugin" in text
-
-    image_matches = list(re.finditer(r"!\[[^\]]*\]\(([^)]+)\)", text))
-    assert image_matches, "Expected at least one screenshot/photo in docs/orca-cloud.md"
-    for match in image_matches:
-        target = match.group(1)
-        assert not target.startswith(("http://", "https://")), (
-            f"Image path in docs/orca-cloud.md should be repo-relative, got {target!r}"
-        )
-        resolved = (ORCA_CLOUD_DOC.parent / target).resolve()
-        assert resolved.is_file(), f"Missing image asset referenced by docs/orca-cloud.md: {target}"
-
-    for match in re.finditer(r"(?<!!)\[[^\]]+\]\(([^)]+)\)", text):
-        target = match.group(1)
-        assert target.startswith("https://"), (
-            f"Non-image link in docs/orca-cloud.md must be a full https:// URL, got {target!r}"
-        )
+    assert re.search(r"!\[[^\]]*\]\(([^)]+)\)", text), (
+        "Expected at least one screenshot/photo in docs/orca-cloud.md"
+    )
 
 
 def test_release_workflow_creates_draft_github_release_only() -> None:
