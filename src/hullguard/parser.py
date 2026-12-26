@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 FLOAT_PATTERN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
 
+_LAYER_CHANGE_PREFIXES = ("LAYER_CHANGE", "CHANGE_LAYER")
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
 _Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
 _LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
@@ -101,6 +102,23 @@ def is_thumbnail_end_line(line: str) -> bool:
     return stripped.startswith(";") and bool(_THUMBNAIL_END_RE.match(stripped))
 
 
+def is_layer_change_line(line: str) -> bool:
+    """Fast check for layer-change comment without full tokenization."""
+    if not line:
+        return False
+    first = line[0]
+    if first == ";":
+        stripped = line
+    else:
+        if not first.isspace():
+            return False
+        stripped = line.lstrip()
+        if not stripped.startswith(";"):
+            return False
+    body = stripped[1:].lstrip()
+    return body.startswith(_LAYER_CHANGE_PREFIXES) and bool(_LAYER_CHANGE_RE.match(stripped))
+
+
 def _normalize_opcode(token: str) -> str | None:
     if token in _CANONICAL_OPCODES:
         return token
@@ -157,7 +175,7 @@ def parse_line(line: str) -> ParsedLine:
                     return ParsedLine(line, code, comment, newline, is_wipe_start=True)
                 if body_comment.startswith("WIPE_END") and _WIPE_END_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_wipe_end=True)
-            elif body_comment.startswith(("LAYER_CHANGE", "CHANGE_LAYER")):
+            elif body_comment.startswith(_LAYER_CHANGE_PREFIXES):
                 if _LAYER_CHANGE_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_layer_change=True)
             elif body_comment[0] == "Z":

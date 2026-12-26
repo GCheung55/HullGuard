@@ -16,6 +16,7 @@ from hullguard.models import (
 )
 from hullguard.parser import (
     ParsedLine,
+    is_layer_change_line,
     is_thumbnail_end_line,
     is_thumbnail_start_line,
     parse_line,
@@ -27,19 +28,11 @@ _E_PARAM_RE: re.Pattern[str] = re.compile(
     re.IGNORECASE,
 )
 _PARAM_RE_CACHE: dict[str, re.Pattern[str]] = {"E": _E_PARAM_RE}
-_LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
 _INF = math.inf
 
 
 def _norm_zero(val: float) -> float:
     return 0.0 if abs(val) < 1e-9 else val
-
-
-def _is_layer_change_comment(stripped: str) -> bool:
-    body = stripped[1:].lstrip()
-    return body.startswith(("LAYER_CHANGE", "CHANGE_LAYER")) and bool(
-        _LAYER_CHANGE_RE.match(stripped)
-    )
 
 
 def _flush_lazy_motion_state(
@@ -132,12 +125,7 @@ def _emit_tail_passthrough(
                 in_thumbnail = True
                 yield tail_line
                 continue
-            stripped_tail = tail_line if tail_line[0] == ";" else tail_line.lstrip()
-            if (
-                stripped_tail
-                and stripped_tail[0] == ";"
-                and _is_layer_change_comment(stripped_tail)
-            ):
+            if is_layer_change_line(tail_line):
                 layer_idx += 1
                 yield tail_line
                 yield _format_debug_comment(layer_idx, layer_stats, None, line_ending)
@@ -521,7 +509,7 @@ def rewrite_stream(
                         in_thumbnail = True
                         yield cur_line
                         break
-                    if _is_layer_change_comment(stripped):
+                    if is_layer_change_line(stripped):
                         layer_idx += 1
                         machine.on_layer_change()
                         current_layer_mult = flagged_map.get(layer_idx)
