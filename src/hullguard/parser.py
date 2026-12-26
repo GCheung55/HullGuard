@@ -51,7 +51,7 @@ _CANONICAL_OPCODES: frozenset[str] = frozenset(
         "T1",
     }
 )
-_DIRECTIVE_FIRST_CHARS: frozenset[str] = frozenset("TFWLCZHEt")
+_DIRECTIVE_FIRST_CHARS: frozenset[str] = frozenset("TFWLCZHE")
 _EMPTY_PARAMS: Mapping[str, float] = MappingProxyType({})
 
 
@@ -71,8 +71,6 @@ class ParsedLine(NamedTuple):
     is_wipe_start: bool = False
     is_wipe_end: bool = False
     is_boundary_reset: bool = False
-    is_thumbnail_start: bool = False
-    is_thumbnail_end: bool = False
     is_header_block_end: bool = False
     is_sentinel: bool = False
 
@@ -177,12 +175,6 @@ def parse_line(line: str) -> ParsedLine:
             elif body_comment.startswith(("CP TOOLCHANGE START", "EXECUTABLE_BLOCK_END")):
                 if _BOUNDARY_RESET_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_boundary_reset=True)
-            elif body_comment.startswith(("THUMBNAIL_BLOCK_START", "thumbnail begin")):
-                if _THUMBNAIL_START_RE.match(comment):
-                    return ParsedLine(line, code, comment, newline, is_thumbnail_start=True)
-            elif body_comment.startswith(("THUMBNAIL_BLOCK_END", "thumbnail end")):
-                if _THUMBNAIL_END_RE.match(comment):
-                    return ParsedLine(line, code, comment, newline, is_thumbnail_end=True)
             elif body_comment.startswith("HEADER_BLOCK_END"):
                 if _HEADER_BLOCK_END_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_header_block_end=True)
