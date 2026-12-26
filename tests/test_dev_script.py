@@ -13,7 +13,7 @@ from types import ModuleType
 
 import pytest
 
-from tests._helpers import REPO_ROOT, load_script_module
+from tests._helpers import REPO_ROOT, count_path_opens, load_script_module
 
 
 def _make_python_bin(venv_dir: Path) -> Path:
@@ -289,40 +289,51 @@ def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
     )
 
 
-def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(tmp_path: Path) -> None:
+def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
 
     # Passes on actual repository
     checked = dev.check_docs(repo_root=REPO_ROOT)
     assert checked >= 5
 
-    # Valid synthetic tree (including code-block ignore and srcset)
+    # Valid synthetic tree (including code-block ignore, empty src/srcset, and srcset)
     (tmp_path / "docs" / "images").mkdir(parents=True)
     (tmp_path / "docs" / "images" / "hero.png").write_bytes(b"png")
     (tmp_path / "README.md").write_text(
         '<img src="docs/images/hero.png">\n'
+        '<img src="">\n'
         '<source srcset="docs/images/hero.png">\n'
+        '<source srcset=" , ">\n'
         "![hero](docs/images/hero.png)\n"
         "[External](https://example.com)\n"
         '`src="//ignored"` `[dead](missing.md)`\n',
         encoding="utf-8",
     )
-    (tmp_path / "docs" / "orca-cloud.md").write_text(
+    # Synthetic repository omitting docs/orca-cloud.md passes cleanly
+    assert dev.check_docs(repo_root=tmp_path) == 1
+
+    orca_cloud = tmp_path / "docs" / "orca-cloud.md"
+    orca_cloud.write_text(
         "HullGuard plugin description for OrcaCloud. " * 3
-        + "\n![Hero](images/hero.png)\n"
+        + '\n<img src=""><source srcset=" , ">\n'
+        + "![Hero](images/hero.png)\n"
         + "[Repo](https://github.com/GCheung55/HullGuard)\n",
         encoding="utf-8",
     )
-    assert dev.check_docs(repo_root=tmp_path) == 2
+    with count_path_opens(monkeypatch, orca_cloud) as opens:
+        assert dev.check_docs(repo_root=tmp_path) == 2
+    assert opens.count == 1
 
-    # Broken links and invalid orca-cloud links fail clearly
+    # Broken links and invalid orca-cloud links (including HTML src and srcset) fail clearly
     (tmp_path / "README.md").write_text(
         "[Missing](docs/missing.md)\n"
         '<img src="docs/images/nope.png">\n'
         '<source srcset="docs/images/missing2.png 2x">\n',
         encoding="utf-8",
     )
-    (tmp_path / "docs" / "orca-cloud.md").write_text(
+    orca_cloud.write_text(
         "Too short\n![Remote](https://example.com/img.png)\n[Relative](../README.md)\n",
         encoding="utf-8",
     )
@@ -336,6 +347,26 @@ def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(tmp_path: Pat
     assert "between 100 and 10000" in msg
     assert "repo-relative path" in msg
     assert "full https:// URL" in msg
+
+    # Invalid HTML src and srcset in docs/orca-cloud.md report cleanly
+    (tmp_path / "README.md").write_text("Valid README\n", encoding="utf-8")
+    orca_cloud.write_text(
+        "HullGuard plugin description for OrcaCloud. " * 3
+        + '\n<img src="https://example.com/remote.png">\n'
+        + '<source srcset="images/hero.png 1x, //cdn.example.com/hero@2x.png 2x">\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError) as html_exc_info:
+        dev.check_docs(repo_root=tmp_path)
+    html_msg = str(html_exc_info.value)
+    assert (
+        "docs/orca-cloud.md: HTML src must use a repo-relative path, "
+        "got 'https://example.com/remote.png'" in html_msg
+    )
+    assert (
+        "docs/orca-cloud.md: HTML srcset must use a repo-relative path, "
+        "got '//cdn.example.com/hero@2x.png'" in html_msg
+    )
 
 
 def test_dev_parser_subcommands_and_flags() -> None:
