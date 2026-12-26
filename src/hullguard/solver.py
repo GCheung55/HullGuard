@@ -23,12 +23,7 @@ def partition_z_segments(stats: Sequence[LayerStats]) -> list[list[LayerStats]]:
     prev_z: float | None = None
 
     for layer in stats:
-        if (
-            layer.z_height is not None
-            and prev_z is not None
-            and layer.z_height < prev_z
-            and current_segment
-        ):
+        if layer.z_height is not None and prev_z is not None and layer.z_height < prev_z:
             segments.append(current_segment)
             current_segment = [layer]
         else:
@@ -37,8 +32,7 @@ def partition_z_segments(stats: Sequence[LayerStats]) -> list[list[LayerStats]]:
         if layer.z_height is not None:
             prev_z = layer.z_height
 
-    if current_segment:
-        segments.append(current_segment)
+    segments.append(current_segment)
 
     return segments
 
