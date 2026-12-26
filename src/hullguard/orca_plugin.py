@@ -42,13 +42,15 @@ class HullGuardCapability(orca.slicing.SlicingPipelineCapabilityBase):
         else:
             raise ValueError(f"Plugin config must be a JSON string, got {type(raw).__name__}")
 
-        decoded = json.loads(raw_str)
+        try:
+            decoded = json.loads(raw_str)
+        except RecursionError as exc:
+            raise ValueError("Malformed or excessively nested configuration JSON") from exc
         if not isinstance(decoded, dict):
             raise ValueError("Plugin configuration JSON must be an object")
 
         migrated, _ = migrate_config(decoded)
-        merged = {**self.get_default_config(), **migrated}
-        return HullGuardConfig.from_mapping(merged)
+        return HullGuardConfig.from_mapping(migrated)
 
     def execute(self, ctx: orca.slicing.SlicingPipelineContext) -> orca.ExecutionResult:
         """Execute HullGuard on `ctx.gcode_path` during `psGCodePostProcess`."""

@@ -63,7 +63,8 @@ try:
     from hullguard.orca_plugin import (
         HullGuardPlugin as HullGuardPlugin,
     )
-except ImportError:  # pragma: no cover - headless CLI/test mode without OrcaSlicer host
-    pass
+except ModuleNotFoundError as exc:  # pragma: no cover - headless mode without OrcaSlicer
+    if exc.name not in ("orca", "orca.slicing"):
+        raise
 else:
     __all__.extend(["HullGuardCapability", "HullGuardPlugin"])

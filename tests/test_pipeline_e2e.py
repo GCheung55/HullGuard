@@ -422,6 +422,30 @@ class TestCli:
         )
         assert rc_err == 1
 
+    def test_cli_recursion_error_on_nested_json_returns_exit_code_1(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        target = tmp_path / "input.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+        out = tmp_path / "unused_out.gcode"
+        cfg_file = tmp_path / "nested.json"
+        cfg_file.write_text("{}", encoding="utf-8")
+
+        def _raise_recursion(*_args: Any, **_kwargs: Any) -> Any:
+            raise RecursionError("maximum recursion depth exceeded")
+
+        monkeypatch.setattr(json, "loads", _raise_recursion)
+
+        rc = cli_main(["--in", str(target), "--out", str(out), "--config", str(cfg_file)])
+        assert rc == 1
+        captured = capsys.readouterr()
+        assert "hullguard error:" in captured.err
+        assert "Malformed or excessively nested configuration JSON" in captured.err
+        assert not out.exists()
+
 
 class TestStreamingMemory:
     def test_streaming_memory_under_50mb_ceiling(self, tmp_path: Path) -> None:
