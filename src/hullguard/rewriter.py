@@ -170,6 +170,97 @@ def _replace_param_token(code: str, letter: str, formatted_val: str) -> str:
     return "".join(parts)
 
 
+def _scan_fast_motion_params(
+    code_part: str,
+    *,
+    need_e: bool = False,
+) -> tuple[bool, float | None, int, int]:
+    """Scan and validate a canonical G0-G3 line without allocating token lists.
+
+    Returns ``(is_valid, e_val, e_start, e_end)``. Uses ASCII space/tab boundaries
+    only (falling back on lone trailing ``\\r`` or non-space/tab whitespace inside
+    numeric tokens) so fast and slow paths stay strictly equivalent.
+    """
+    n = len(code_part)
+    if n > 0 and code_part[n - 1] == "\n":
+        n -= 1
+        if n > 0 and code_part[n - 1] == "\r":
+            n -= 1
+    while n > 0 and code_part[n - 1] in (" ", "\t"):
+        n -= 1
+
+    if "*" in code_part[:n]:
+        star_pos = code_part.rfind("*", 0, n)
+        checksum_part = code_part[star_pos + 1 : n]
+        if not (checksum_part and checksum_part.isascii() and checksum_part.isdigit()):
+            return (False, None, -1, -1)
+        n = star_pos
+        while n > 0 and code_part[n - 1] in (" ", "\t"):
+            n -= 1
+        if "*" in code_part[:n]:
+            return (False, None, -1, -1)
+
+    idx = 0
+    while idx < n and code_part[idx] in (" ", "\t"):
+        idx += 1
+    if idx + 2 > n or code_part[idx] != "G" or code_part[idx + 1] not in ("0", "1", "2", "3"):
+        return (False, None, -1, -1)
+    idx += 2
+    if idx < n and code_part[idx] not in (" ", "\t"):
+        return (False, None, -1, -1)
+
+    has_tab = "\t" in code_part[idx:n]
+    e_val: float | None = None
+    e_start = -1
+    e_end = -1
+
+    while idx < n:
+        if not has_tab:
+            if code_part[idx] == " ":
+                idx += 1
+                continue
+            tok_start = idx
+            next_space = code_part.find(" ", idx, n)
+            if next_space < 0:
+                tok_end = n
+                idx = n
+            else:
+                tok_end = next_space
+                idx = next_space + 1
+        else:
+            if code_part[idx] in (" ", "\t"):
+                idx += 1
+                continue
+            tok_start = idx
+            tok_end = idx
+            while tok_end < n and code_part[tok_end] not in (" ", "\t"):
+                tok_end += 1
+            idx = tok_end
+
+        if tok_end - tok_start < 2:
+            return (False, None, -1, -1)
+        letter = code_part[tok_start]
+        if not letter.isalpha():
+            return (False, None, -1, -1)
+        num_str = code_part[tok_start + 1 : tok_end]
+        if num_str[0].isspace() or num_str[-1].isspace():
+            return (False, None, -1, -1)
+        try:
+            val = float(num_str)
+        except ValueError:
+            return (False, None, -1, -1)
+        if not (-_INF < val < _INF):
+            return (False, None, -1, -1)
+        if need_e and (letter == "E" or letter == "e"):
+            if e_val is not None:
+                return (False, None, -1, -1)
+            e_val = val
+            e_start = tok_start
+            e_end = tok_end
+
+    return (True, e_val, e_start, e_end)
+
+
 def _validate_fast_motion_params(
     code_part: str,
     *,
@@ -182,76 +273,8 @@ def _validate_fast_motion_params(
     appears; duplicate ``E`` tokens return ``(False, None)`` so the caller falls back
     to ``parse_line()``.
     """
-    e_val: float | None = None
-    if "\t" not in code_part and "*" not in code_part:
-        n = len(code_part)
-        if n > 0 and code_part[n - 1] == "\n":
-            n -= 1
-            if n > 0 and code_part[n - 1] == "\r":
-                n -= 1
-        while n > 0 and code_part[n - 1] == " ":
-            n -= 1
-
-        idx = 0
-        while idx < n and code_part[idx] == " ":
-            idx += 1
-        idx += 2  # Skip canonical 2-char opcode (G0/G1/G2/G3)
-
-        while idx < n:
-            if code_part[idx] == " ":
-                idx += 1
-                continue
-            tok_start = idx
-            next_space = code_part.find(" ", idx, n)
-            if next_space < 0:
-                tok_end = n
-                idx = n
-            else:
-                tok_end = next_space
-                idx = next_space + 1
-
-            if tok_end - tok_start < 2:
-                return (False, None)
-            letter = code_part[tok_start]
-            if not letter.isalpha():
-                return (False, None)
-            try:
-                val = float(code_part[tok_start + 1 : tok_end])
-            except ValueError:
-                return (False, None)
-            if not (-_INF < val < _INF):
-                return (False, None)
-            if need_e and (letter == "E" or letter == "e"):
-                if e_val is not None:
-                    return (False, None)
-                e_val = val
-        return (True, e_val)
-
-    s = code_part.rstrip(" \t\r\n")
-    if "*" in s:
-        star_pos = s.rfind("*")
-        checksum_part = s[star_pos + 1 :]
-        if not (checksum_part and checksum_part.isascii() and checksum_part.isdigit()):
-            return (False, None)
-        s = s[:star_pos].rstrip(" \t")
-        if "*" in s:
-            return (False, None)
-
-    tokens = s.split()
-    for tok in tokens[1:]:
-        if len(tok) < 2 or not tok[0].isalpha():
-            return (False, None)
-        try:
-            val = float(tok[1:])
-        except ValueError:
-            return (False, None)
-        if not (-_INF < val < _INF):
-            return (False, None)
-        if need_e and (tok[0] == "E" or tok[0] == "e"):
-            if e_val is not None:
-                return (False, None)
-            e_val = val
-    return (True, e_val)
+    valid, e_val, _, _ = _scan_fast_motion_params(code_part, need_e=need_e)
+    return (valid, e_val)
 
 
 def _shift_e_token_fast(
@@ -266,122 +289,13 @@ def _shift_e_token_fast(
     token is found and shifted, or ``None`` when the line has missing, duplicate, malformed,
     or non-finite parameters and should fall back to ``parse_line``.
     """
-    has_tab = "\t" in code_part
-    if not has_tab and "*" not in code_part:
-        n = len(code_part)
-        if n > 0 and code_part[n - 1] == "\n":
-            n -= 1
-            if n > 0 and code_part[n - 1] == "\r":
-                n -= 1
-        while n > 0 and code_part[n - 1] == " ":
-            n -= 1
-
-        idx = 0
-        while idx < n and code_part[idx] == " ":
-            idx += 1
-        idx += 2  # Skip canonical 2-char opcode (G0/G1/G2/G3)
-
-        e_val: float | None = None
-        e_start = -1
-        e_end = -1
-        while idx < n:
-            if code_part[idx] == " ":
-                idx += 1
-                continue
-            tok_start = idx
-            next_space = code_part.find(" ", idx, n)
-            if next_space < 0:
-                tok_end = n
-                idx = n
-            else:
-                tok_end = next_space
-                idx = next_space + 1
-
-            if tok_end - tok_start < 2:
-                return None
-            letter = code_part[tok_start]
-            if not letter.isalpha():
-                return None
-            try:
-                val = float(code_part[tok_start + 1 : tok_end])
-            except ValueError:
-                return None
-            if not (-_INF < val < _INF):
-                return None
-            if letter == "E" or letter == "e":
-                if e_val is not None:
-                    return None
-                e_val = val
-                e_start = tok_start
-                e_end = tok_end
-
-        if e_val is None:
-            return None
-        shifted = e_val + e_offset
-        if -1e-9 < shifted < 1e-9:
-            shifted = 0.0
-        return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[e_end:]}"
-
-    valid, _ = _validate_fast_motion_params(code_part)
-    if not valid:
+    valid, e_val, e_start, e_end = _scan_fast_motion_params(code_part, need_e=True)
+    if not valid or e_val is None:
         return None
-
-    pos = code_part.find(" E") if space_e_pos is None else space_e_pos
-    if pos >= 0:
-        if (
-            code_part.find(" E", pos + 2) >= 0
-            or " e" in code_part
-            or (has_tab and ("\tE" in code_part or "\te" in code_part))
-        ):
-            return None
-        e_start = pos + 1
-    else:
-        e_start = -1
-        for sep in (" e", "\tE", "\te"):
-            p = code_part.find(sep)
-            if p >= 0:
-                if e_start >= 0 or code_part.find(sep, p + 2) >= 0:
-                    return None
-                e_start = p + 1
-        if e_start < 0:
-            return None
-
-    val_start = e_start + 1
-    end = code_part.find(" ", val_start)
-    if end < 0:
-        end = len(code_part)
-        if end > val_start and raw_line[end - 1] == "\n":
-            end -= 1
-            if end > val_start and raw_line[end - 1] == "\r":
-                end -= 1
-
-    tok = raw_line[val_start:end]
-    if has_tab and "\t" in tok:
-        end = val_start + tok.find("\t")
-        tok = raw_line[val_start:end]
-
-    try:
-        e_val = float(tok)
-    except ValueError:
-        star_pos = tok.find("*")
-        if star_pos < 0:
-            return None
-        end = val_start + star_pos
-        checksum_part = code_part[end + 1 :].rstrip(" \t\r\n")
-        if not (checksum_part and checksum_part.isascii() and checksum_part.isdigit()):
-            return None
-        try:
-            e_val = float(raw_line[val_start:end])
-        except ValueError:
-            return None
-
-    if not (-_INF < e_val < _INF):
-        return None
-
     shifted = e_val + e_offset
     if -1e-9 < shifted < 1e-9:
         shifted = 0.0
-    return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[end:]}"
+    return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[e_end:]}"
 
 
 def _rewrite_target_move_fast(

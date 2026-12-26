@@ -2154,3 +2154,83 @@ class TestRewriterCorrectnessIssue106:
             assert fast_counters == slow_counters
             assert fast_counters.g92_resyncs_emitted == 1
             assert [ln.replace("G01 ", "G1 ", 1) for ln in slow_out] == fast_out
+
+    def test_scan_and_shift_fast_motion_edge_cases(self) -> None:
+        from hullguard.rewriter import _shift_e_token_fast, _validate_fast_motion_params
+
+        # Non-opcode, invalid opcode suffix, and empty/malformed tokens
+        assert _validate_fast_motion_params(" Efoo\t\n") == (False, None)
+        assert _validate_fast_motion_params("G10 X1\n") == (False, None)
+        assert _validate_fast_motion_params("G1 X\n") == (False, None)
+        assert _validate_fast_motion_params("G1 123\n") == (False, None)
+        assert _validate_fast_motion_params("G1 X10*1*2\n") == (False, None)
+        assert _validate_fast_motion_params("G1 X10*ab\n") == (False, None)
+        assert _validate_fast_motion_params("G1 X10 *42\n") == (True, None)
+        assert _validate_fast_motion_params("G1\tX10\tE1.0\n", need_e=True) == (True, 1.0)
+        assert _validate_fast_motion_params("G1\tX10\tE1.0\tE2.0\n", need_e=True) == (False, None)
+        assert _validate_fast_motion_params("G1\tX10\t\tE1.0\n", need_e=True) == (True, 1.0)
+        assert _validate_fast_motion_params("G1 X10 E5.0\r", need_e=True) == (False, None)
+        assert _validate_fast_motion_params("G1\tX10\tE5.0\v", need_e=True) == (False, None)
+        assert _validate_fast_motion_params("G1\tX10\tE5.0\n", need_e=True) == (True, 5.0)
+
+        # Direct _shift_e_token_fast checks for non-alpha, missing E, and tab/checksum -0.0
+        assert _shift_e_token_fast("G1 123 E1.0\n", "G1 123 E1.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1\tX10\n", "G1\tX10\n", -1.0) is None
+        assert (
+            _shift_e_token_fast("G1\tX55\tY10\tE1.0\n", "G1\tX55\tY10\tE1.0\n", -1.0 - 1e-11)
+            == "G1\tX55\tY10\tE0.00000\n"
+        )
+        assert (
+            _shift_e_token_fast("G1 X55 Y10 E1.0*42\n", "G1 X55 Y10 E1.0*42\n", -1.0 - 1e-11)
+            == "G1 X55 Y10 E0.00000*42\n"
+        )
+
+    @pytest.mark.parametrize(
+        "weird_line",
+        [
+            "G1 X10\vE5.0\t\n",
+            "G1\tX10\vE1.0 E2.0\n",
+            "G1 X10 E5.0\r; c\n",
+            "G1 X10 E5.0\v*42\n",
+            "\v\vG1 X10 E5.0\n",
+        ],
+    )
+    def test_fast_path_whitespace_discrepancies_match_slow_path(self, weird_line: str) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "; HEADER_BLOCK_END\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            "M82\n",
+            weird_line,
+        ]
+        slow_lines = [ln.replace("G1 ", "G01 ", 1) if "G1 " in ln else ln for ln in lines]
+
+        fast_out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+        slow_out = list(rewrite_stream(slow_lines, [], {0: 0.90}, cfg, "1.0.0"))
+        assert [ln.replace("G01 ", "G1 ", 1) for ln in slow_out] == fast_out
+
+    def test_thumbnail_empty_line_and_indented_unflagged_local_g92_resync(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "; HEADER_BLOCK_END\n",
+            "; THUMBNAIL_BLOCK_START\n",
+            "",
+            "; THUMBNAIL_BLOCK_END\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            "M82\n",
+            "  G1 X20 Y10 E40.0\n",
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0", counters=counters))
+        assert "" in out
+        assert "  G1 X20 Y10 E38.00000\n" in out
+        assert out[-1] == "G92 E40.00000\n"
+        assert counters.g92_resyncs_emitted == 1
