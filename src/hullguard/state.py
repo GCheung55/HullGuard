@@ -19,8 +19,6 @@ class MotionStep(NamedTuple):
     has_e: bool
     e_val: float
     delta_e: float
-    has_xy_disp: bool
-    is_arc: bool
     is_extruding_xy: bool
 
 
@@ -147,5 +145,5 @@ class GCodeStateMachine:
         )
         return tuple.__new__(
             MotionStep,
-            (has_e, e_val, delta_e, has_xy_disp, is_arc, is_extruding_xy),
+            (has_e, e_val, delta_e, is_extruding_xy),
         )
