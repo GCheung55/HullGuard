@@ -7,7 +7,9 @@ import os
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -21,6 +23,50 @@ def _make_python_bin(venv_dir: Path) -> Path:
     return py
 
 
+def _patch_which(
+    monkeypatch: pytest.MonkeyPatch,
+    dev: ModuleType,
+    executables: Mapping[str, str] | None = None,
+) -> None:
+    mapping = dict(executables or {})
+
+    def fake_which(name: str) -> str | None:
+        return mapping.get(name)
+
+    monkeypatch.setattr(dev.shutil, "which", fake_which)
+
+
+def _patch_subprocess_run(
+    monkeypatch: pytest.MonkeyPatch,
+    dev: ModuleType,
+    *,
+    stdout: str = "",
+    stderr: str = "",
+    on_run: Callable[[list[str]], None] | None = None,
+) -> list[tuple[list[str], dict[str, str] | None]]:
+    calls: list[tuple[list[str], dict[str, str] | None]] = []
+
+    def fake_run(
+        cmd: Sequence[str],
+        *,
+        env: Mapping[str, str] | None = None,
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        cmd_list = list(cmd)
+        calls.append((cmd_list, None if env is None else dict(env)))
+        if on_run is not None:
+            on_run(cmd_list)
+        return subprocess.CompletedProcess(
+            args=cmd_list,
+            returncode=0,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    monkeypatch.setattr(dev.subprocess, "run", fake_run)
+    return calls
+
+
 def test_resolve_python_prefers_local_then_main_worktree_then_sys_executable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -31,22 +77,13 @@ def test_resolve_python_prefers_local_then_main_worktree_then_sys_executable(
     (main_root / ".git").mkdir(parents=True)
 
     # 1. Neither local nor main .venv exists -> sys.executable
-    monkeypatch.setattr(dev.shutil, "which", lambda name: None)
+    _patch_which(monkeypatch, dev)
     assert dev.resolve_python(worktree_root) == Path(sys.executable)
 
     # 2. Main worktree .venv discovered via git rev-parse --git-common-dir
     main_py = _make_python_bin(main_root / ".venv")
-    monkeypatch.setattr(dev.shutil, "which", lambda name: "/usr/bin/git" if name == "git" else None)
-
-    def fake_git_run(*args, **kwargs):
-        return subprocess.CompletedProcess(
-            args=args[0],
-            returncode=0,
-            stdout=str(main_root / ".git") + "\n",
-            stderr="",
-        )
-
-    monkeypatch.setattr(dev.subprocess, "run", fake_git_run)
+    _patch_which(monkeypatch, dev, {"git": "/usr/bin/git"})
+    _patch_subprocess_run(monkeypatch, dev, stdout=str(main_root / ".git") + "\n")
     assert dev.resolve_python(
         worktree_root
     ) == main_py.resolve().parent.parent / main_py.relative_to(main_root / ".venv")
@@ -68,21 +105,17 @@ def test_run_tests_prepends_worktree_src_to_pythonpath_for_pytest_and_smoke(
     local_py = _make_python_bin(tmp_path / ".venv")
 
     monkeypatch.setenv("PYTHONPATH", "/some/other/path")
-    calls: list[tuple[list[str], dict[str, str]]] = []
-
-    def fake_run(cmd, *, cwd=None, env=None, check=False, **kwargs):
-        calls.append((list(cmd), dict(env or {})))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
-
-    monkeypatch.setattr(dev.subprocess, "run", fake_run)
+    calls = _patch_subprocess_run(monkeypatch, dev)
     dev.run_tests(repo_root=tmp_path)
 
     assert len(calls) == 2
     expected_prefix = f"{tmp_path / 'src'}{os.pathsep}/some/other/path"
     assert calls[0][0] == [str(local_py), "-m", "pytest", "-q", "tests/"]
+    assert calls[0][1] is not None
     assert calls[0][1]["PYTHONPATH"] == expected_prefix
     assert calls[1][0][:3] == [str(local_py), "-m", "hullguard.cli"]
     assert "--verify-idempotent" in calls[1][0]
+    assert calls[1][1] is not None
     assert calls[1][1]["PYTHONPATH"] == expected_prefix
 
     calls.clear()
@@ -98,9 +131,11 @@ def test_run_tests_prepends_worktree_src_to_pythonpath_for_pytest_and_smoke(
         "-q",
         "tests/",
     ]
+    assert calls[0][1] is not None
     assert calls[0][1]["PYTHONPATH"] == expected_prefix
     assert calls[1][0][:3] == [str(local_py), "-m", "hullguard.cli"]
     assert "--verify-idempotent" in calls[1][0]
+    assert calls[1][1] is not None
     assert calls[1][1]["PYTHONPATH"] == expected_prefix
 
     forwarded: list[tuple[Path, bool]] = []
@@ -163,14 +198,8 @@ def test_bump_version_syncs_docs_preserves_history_and_respects_no_lock(
         encoding="utf-8",
     )
 
-    lock_calls: list[list[str]] = []
-    monkeypatch.setattr(dev.shutil, "which", lambda name: "/usr/bin/uv" if name == "uv" else None)
-
-    def fake_run(cmd, *, cwd=None, check=False, **kwargs):
-        lock_calls.append(list(cmd))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
-
-    monkeypatch.setattr(dev.subprocess, "run", fake_run)
+    _patch_which(monkeypatch, dev, {"uv": "/usr/bin/uv"})
+    lock_calls = _patch_subprocess_run(monkeypatch, dev)
 
     # sync_lock=False skips uv lock --offline
     old_v, new_v = dev.bump_version("0.0.5", repo_root=tmp_path, sync_lock=False)
@@ -188,7 +217,7 @@ def test_bump_version_syncs_docs_preserves_history_and_respects_no_lock(
 
     # sync_lock=True invokes uv lock --offline
     dev.bump_version("0.0.6", repo_root=tmp_path, sync_lock=True)
-    assert lock_calls == [["/usr/bin/uv", "lock", "--offline"]]
+    assert [cmd for cmd, _ in lock_calls] == [["/usr/bin/uv", "lock", "--offline"]]
 
     # CLI bump --no-lock prints bumped version and updated files cleanly
     monkeypatch.setattr(dev, "REPO_ROOT", tmp_path)
@@ -223,19 +252,14 @@ def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
     wheel.write_bytes(b"fake-wheel-bytes")
 
     # Capture calls when uv is available
-    uv_calls: list[list[str]] = []
-    uv_envs: list[dict[str, str] | None] = []
-    monkeypatch.setattr(dev.shutil, "which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    _patch_which(monkeypatch, dev, {"uv": "/usr/bin/uv"})
     monkeypatch.setenv("PYTHONPATH", "/stale/path")
 
-    def fake_uv_run(cmd, *, cwd=None, env=None, check=False, **kwargs):
-        uv_calls.append(list(cmd))
-        uv_envs.append(env)
+    def on_uv_run(cmd: list[str]) -> None:
         if len(cmd) >= 2 and cmd[1] == "venv":
             _make_python_bin(Path(cmd[2]))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
 
-    monkeypatch.setattr(dev.subprocess, "run", fake_uv_run)
+    uv_calls = _patch_subprocess_run(monkeypatch, dev, on_run=on_uv_run)
     verified = dev.verify_wheel(repo_root=tmp_path, write_sha256=True)
     assert verified == wheel
 
@@ -243,26 +267,25 @@ def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
     expected_digest = hashlib.sha256(b"fake-wheel-bytes").hexdigest()
     assert sha_file.read_text(encoding="utf-8") == f"{expected_digest}  {wheel.name}\n"
 
-    assert any("--offline" in c and "--no-deps" in c for c in uv_calls)
-    assert any("hullguard.render_config_ui()" in " ".join(c) for c in uv_calls)
-    assert any("--inspect" in c and "--json" in c for c in uv_calls)
+    uv_cmds = [cmd for cmd, _ in uv_calls]
+    assert any("--offline" in c and "--no-deps" in c for c in uv_cmds)
+    assert any("hullguard.render_config_ui()" in " ".join(c) for c in uv_cmds)
+    assert any("--inspect" in c and "--json" in c for c in uv_cmds)
     # Verification commands strip PYTHONPATH so installed wheel is tested in isolation
-    assert uv_envs[-1] is not None and "PYTHONPATH" not in uv_envs[-1]
+    last_uv_env = uv_calls[-1][1]
+    assert last_uv_env is not None and "PYTHONPATH" not in last_uv_env
 
     # Fallback without uv uses venv + pip --no-deps --no-index
-    pip_calls: list[list[str]] = []
-    monkeypatch.setattr(dev.shutil, "which", lambda name: None)
+    _patch_which(monkeypatch, dev)
 
-    def fake_pip_run(cmd, *, cwd=None, env=None, check=False, **kwargs):
-        pip_calls.append(list(cmd))
+    def on_pip_run(cmd: list[str]) -> None:
         if len(cmd) >= 3 and cmd[1:3] == ["-m", "venv"]:
             _make_python_bin(Path(cmd[3]))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
 
-    monkeypatch.setattr(dev.subprocess, "run", fake_pip_run)
+    pip_calls = _patch_subprocess_run(monkeypatch, dev, on_run=on_pip_run)
     dev.verify_wheel(repo_root=tmp_path, wheel_path=wheel)
     assert any(
-        c[1:5] == ["-m", "pip", "install", "--no-deps"] and "--no-index" in c for c in pip_calls
+        c[1:5] == ["-m", "pip", "install", "--no-deps"] and "--no-index" in c for c, _ in pip_calls
     )
 
 
