@@ -182,6 +182,27 @@ class TestParseLine:
         assert p_inline.feature_type is None
 
     @pytest.mark.parametrize(
+        ("line", "expected_z", "expected_h"),
+        [
+            (";Z:0.2\n", 0.2, None),
+            (";Z:0.2 ; comment\n", 0.2, None),
+            (";Z_HEIGHT: 0.4;comment\n", 0.4, None),
+            (";HEIGHT:0.2 ; note\n", None, 0.2),
+            (";LAYER_HEIGHT:0.16;note\n", None, 0.16),
+            (";Z:0.2.5\n", None, None),
+            (";Z_HEIGHT:0.2mm\n", None, None),
+            (";HEIGHT:0.2mm\n", None, None),
+            (";LAYER_HEIGHT:0.2.5\n", None, None),
+        ],
+    )
+    def test_z_and_layer_height_trailing_boundaries(
+        self, line: str, expected_z: float | None, expected_h: float | None
+    ) -> None:
+        parsed = parse_line(line)
+        assert parsed.z_height == expected_z
+        assert parsed.layer_height == expected_h
+
+    @pytest.mark.parametrize(
         ("line", "expected"),
         [
             (";TYPE:Internal solid infill\n", "Internal solid infill"),
@@ -799,6 +820,7 @@ class TestCanonicalG1FastPath:
             ";HEIGHT:0.2\r\n",
             ";TYPE:Internal solid infill\r\n",
             "G1 X5 Y0 E2.0 F3000\r\n",
+            "G1  X8  Y0  E1.0\r\n",
             "G1\tx5\ty0\te1.5\r\n",
             "G1 X0 Y0 E1.0\r\n",
             "G1 \r\n",
