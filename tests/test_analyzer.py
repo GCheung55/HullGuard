@@ -17,7 +17,12 @@ from hullguard import (
     rewrite_stream,
 )
 from hullguard.analyzer import analyze_stream_with_header
-from hullguard.parser import _normalize_opcode, is_thumbnail_end_line, is_thumbnail_start_line
+from hullguard.parser import (
+    _normalize_opcode,
+    is_layer_change_line,
+    is_thumbnail_end_line,
+    is_thumbnail_start_line,
+)
 from tests._helpers import FIXTURES_DIR
 
 
@@ -679,6 +684,53 @@ class TestThumbnailHelpers:
         out_text = out_file.read_text(encoding="utf-8")
         assert "G1 X99 Y99 E100.0\n" in out_text
         assert "G1 X50 Y10 E21.60000\n" in out_text
+
+
+class TestLayerChangeHelper:
+    @pytest.mark.parametrize(
+        "line",
+        [
+            ";LAYER_CHANGE\n",
+            "; LAYER_CHANGE\r\n",
+            ";CHANGE_LAYER\n",
+            "; CHANGE_LAYER\r\n",
+            ";\tLAYER_CHANGE\n",
+            "   ; LAYER_CHANGE\n",
+            "\t; CHANGE_LAYER\n",
+            " \t ;   LAYER_CHANGE ; trailing\n",
+            ";LAYER_CHANGE 1\n",
+            ";CHANGE_LAYER",
+        ],
+    )
+    def test_is_layer_change_line_matches_valid_markers(self, line: str) -> None:
+        assert is_layer_change_line(line) is True
+        assert parse_line(line).is_layer_change is True
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "",
+            "\n",
+            "\r\n",
+            "   \t\n",
+            "G1 X10 Y10 E0.5\n",
+            "  G1 X10 Y10 E0.5\n",
+            "G1 X10 ; LAYER_CHANGE\n",
+            "  G1 X10 ; CHANGE_LAYER\n",
+            ";\n",
+            "; regular comment\n",
+            "  ; regular comment\n",
+            "; layer_change\n",
+            "; change_layer\n",
+            ";LAYER_CHANGE_EXTRA\n",
+            "; CHANGE_LAYER_2\n",
+            "  ;LAYER_CHANGE_EXTRA\n",
+            "; THUMBNAIL_BLOCK_START\n",
+        ],
+    )
+    def test_is_layer_change_line_rejects_non_markers(self, line: str) -> None:
+        assert is_layer_change_line(line) is False
+        assert parse_line(line).is_layer_change is False
 
 
 class TestPass1StateIsolation:
