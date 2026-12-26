@@ -16,7 +16,7 @@ import pytest
 
 from hullguard import HullGuardConfig, PipelineStatus, __version__, process_gcode_file
 from hullguard.cli import main as cli_main
-from tests._helpers import FIXTURES_DIR
+from tests._helpers import FIXTURES_DIR, count_path_opens, make_skip_path_fixtures
 
 
 class TestProcessGcodeFileE2E:
@@ -476,8 +476,7 @@ class TestSinglePassPreflight:
     def test_process_gcode_file_opens_input_once_on_layerless_and_skipped_files(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        layerless = tmp_path / "layerless.gcode"
-        layerless.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+        skip_fixtures = make_skip_path_fixtures(tmp_path)
 
         sentinel = tmp_path / "sentinel.gcode"
         sentinel.write_text(
@@ -485,41 +484,22 @@ class TestSinglePassPreflight:
             encoding="utf-8",
         )
 
-        m200 = tmp_path / "m200.gcode"
-        m200.write_text("M200 D1.75\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n", encoding="utf-8")
-
-        bgcode = tmp_path / "binary.bgcode"
-        bgcode.write_bytes(b"GCDE\x01\x00\x00\x00payload")
-
         no_transition = tmp_path / "no_transition.gcode"
         no_transition.write_text(
             "M83\n;LAYER_CHANGE\n;TYPE:Outer wall\nG1 X10 Y10 E1.0\n",
             encoding="utf-8",
         )
 
-        orig_open = Path.open
-
         for target, expected_reason in [
-            (layerless, "No layer markers found"),
+            (skip_fixtures.layerless, "No layer markers found"),
             (sentinel, "Already processed by HullGuard"),
-            (m200, "Volumetric extrusion (M200) is unsupported"),
-            (bgcode, "Binary G-code (.bgcode) is unsupported"),
+            (skip_fixtures.m200, "Volumetric extrusion (M200) is unsupported"),
+            (skip_fixtures.bgcode, "Binary G-code (.bgcode) is unsupported"),
             (no_transition, "No transition layers required"),
         ]:
-            open_count = 0
-
-            def counting_open(
-                self: Path, *args: object, _target: Path = target, **kwargs: object
-            ) -> object:
-                nonlocal open_count
-                if self == _target:
-                    open_count += 1
-                return orig_open(self, *args, **kwargs)  # type: ignore[arg-type]
-
-            monkeypatch.setattr(Path, "open", counting_open)
-            res = process_gcode_file(target, HullGuardConfig())
-            monkeypatch.setattr(Path, "open", orig_open)
+            with count_path_opens(monkeypatch, target) as opens:
+                res = process_gcode_file(target, HullGuardConfig())
 
             assert res.status is PipelineStatus.SKIPPED
             assert res.reason == expected_reason
-            assert open_count == 1, f"Expected 1 open for {target.name}, got {open_count}"
+            assert opens.count == 1, f"Expected 1 open for {target.name}, got {opens.count}"
