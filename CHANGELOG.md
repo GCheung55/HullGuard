@@ -40,7 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Cross-platform GitHub Actions CI (`ubuntu-latest`, `macos-latest`, `windows-latest` on Python 3.12 & 3.13) and release workflow.
 - UTF-8 BOM handling for CLI `--config` JSON files.
 - Pure-stdlib semantic config migration helper `migrate_config()` with `DEPRECATED_CONFIG_KEYS` and `config_validation_metadata()` ([#5](https://github.com/GCheung55/HullGuard/issues/5)).
-- Offline custom HTML Config UI renderer (`hullguard.config_ui.render_config_ui()`) and self-contained [`src/hullguard/assets/config_ui.html`](src/hullguard/assets/config_ui.html) ([#6](https://github.com/GCheung55/HullGuard/issues/6)).
+- Offline custom HTML Config UI renderer (`hullguard.config_ui.render_config_ui()`) and self-contained `src/hullguard/assets/config_ui.html` ([#6](https://github.com/GCheung55/HullGuard/issues/6)).
 - Wired `has_config_ui()` and `get_config_ui()` into [`HullGuardCapability`](src/hullguard/orca_plugin.py), synced baseline specs, and verified bundled UI assets in the isolated `.whl` CI check ([#7](https://github.com/GCheung55/HullGuard/issues/7)).
 - Playwright Chromium behavioral UI tests (`tests/test_config_ui_browser.py`), optional `ui` dev dependency group, and `ui-browser-tests` CI job ([#15](https://github.com/GCheung55/HullGuard/issues/15)).
 - Repository documentation, GNU AGPL-3.0 `LICENSE`, Stitch Config UI visuals (`docs/images/`), issue/PR templates, and release workflow ([#16](https://github.com/GCheung55/HullGuard/issues/16)).

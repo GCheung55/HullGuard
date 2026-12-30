@@ -17,6 +17,16 @@ coverage:
         threshold: 1%
         informational: true
 
+flags:
+  python:
+    paths:
+      - src/hullguard/
+    carryforward: true
+  ui:
+    paths:
+      - ui/src/lib/
+    carryforward: true
+
 comment:
   layout: "reach, diff, flags, files"
   behavior: default
