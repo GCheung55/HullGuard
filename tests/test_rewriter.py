@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import time
+from pathlib import Path
 
 import pytest
 
@@ -402,10 +404,17 @@ class TestReplaceParamToken:
             "N12 G1 X10 Y10 E1.35000*42"
         )
 
-    def test_multiple_occurrences_replace_only_first(self) -> None:
+    def test_multiple_occurrences_replace_last_and_strip_earlier(self) -> None:
         from hullguard.rewriter import _replace_param_token
 
-        assert _replace_param_token("G1 X10 E1.0 E2.0", "E", "0.90000") == ("G1 X10 E0.90000 E2.0")
+        assert _replace_param_token("G1 X10 E1.0 E2.0", "E", "0.90000") == "G1 X10 E0.90000"
+        assert _replace_param_token("G01 X20 Y10 E10.0 E25.0 F3000", "E", "23.00000") == (
+            "G01 X20 Y10 E23.00000 F3000"
+        )
+        assert _replace_param_token("G1 X10 E1.0 E2.0*42", "E", "1.50000") == ("G1 X10 E1.50000*42")
+        assert _replace_param_token("G1 X10 E1.0 E2.0 E3.0 F3000", "E", "2.70000") == (
+            "G1 X10 E2.70000 F3000"
+        )
 
     def test_inline_comment_preserved_during_rewrite_stream(self) -> None:
         cfg = HullGuardConfig(solid_flow_mult=0.90)
@@ -462,6 +471,82 @@ class TestReplaceParamToken:
             assert compile_calls == 1
         finally:
             rewriter._PARAM_RE_CACHE.pop("Z", None)
+
+    def test_scientific_notation_and_underscore_tokens_rewritten(self) -> None:
+        from hullguard.rewriter import _replace_param_token
+
+        assert _replace_param_token("G1 X10 Y10 E1e-2 F3000", "E", "0.00900") == (
+            "G1 X10 Y10 E0.00900 F3000"
+        )
+        assert _replace_param_token("G1 X10 Y10 e+1.5E+1*42", "E", "13.50000") == (
+            "G1 X10 Y10 E13.50000*42"
+        )
+        assert _replace_param_token("G1 X10 Y10 E1_000 F3000", "E", "900.00000") == (
+            "G1 X10 Y10 E900.00000 F3000"
+        )
+        assert _replace_param_token("G1 X10 Y10 e1_2.3_4*99", "E", "11.10600") == (
+            "G1 X10 Y10 E11.10600*99"
+        )
+
+    def test_skips_non_numeric_and_non_finite_tokens_and_handles_no_match(self) -> None:
+        from hullguard.rewriter import _replace_param_token
+
+        assert _replace_param_token("G1 X10 Efoo E1.5 F3000", "E", "1.35000") == (
+            "G1 X10 Efoo E1.35000 F3000"
+        )
+        assert _replace_param_token("G1 X10 Einf Enan E2.0", "E", "1.80000") == (
+            "G1 X10 Einf Enan E1.80000"
+        )
+        assert _replace_param_token("G1 X10 Y20 F3000", "E", "1.00000") == "G1 X10 Y20 F3000"
+        assert _replace_param_token("G1 X10 Enan F3000", "E", "1.00000") == "G1 X10 Enan F3000"
+
+    def test_long_leading_zero_scientific_notation_linear_time_pipeline(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from hullguard.pipeline import process_gcode_file
+
+        cfg = HullGuardConfig()
+        payload_e = "0" * 30_000 + "1e0"
+        gcode = (
+            "M83\n;LAYER_CHANGE\n;Z:0.2\n;HEIGHT:0.2\n;TYPE:Sparse infill\n"
+            "G1 X0 Y0\nG1 X10 Y10 E5.0\n"
+            ";LAYER_CHANGE\n;Z:0.4\n;HEIGHT:0.2\n;TYPE:Internal solid infill\n"
+            f"G1 X0 Y0\nG1 X10 Y10 E20.0\nG1 X20 Y20 E{payload_e}\n"
+        )
+        in_file = tmp_path / "payload_30000.gcode"
+        out_file = tmp_path / "out_30000.gcode"
+        in_file.write_text(gcode, encoding="utf-8")
+
+        t0 = time.process_time()
+        process_gcode_file(in_file, cfg, output_path=out_file)
+        elapsed_cpu = time.process_time() - t0
+
+        out_lines = out_file.read_text(encoding="utf-8").splitlines()
+        assert out_lines[-1] == "G1 X20 Y20 E0.90000"
+        assert elapsed_cpu < 1.0
+
+    def test_underscore_numeric_token_rewritten_in_pipeline(self) -> None:
+        cfg = HullGuardConfig(solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.2\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X0 Y0\n",
+            "G1 X10 Y10 E5.0\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.4\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X0 Y0\n",
+            "G1 X10 Y10 E20.0\n",
+            "G1 X20 Y20 E1_000*42 ; keep E1_000\n",
+        ]
+        out, _, _, counters = _run_pipeline_in_memory(lines, cfg)
+        assert counters.moves_flow_scaled == 2
+        assert "G1 X20 Y20 E900.00000*42 ; keep E1_000\n" in out
 
 
 class TestUnflaggedFastPath:
@@ -565,7 +650,8 @@ class TestUnflaggedFastPath:
             "G1 X20 Y10 E10.0\n",  # out_e = 9.0, in_e = 10.0 (offset = -1.0)
             ";LAYER_CHANGE\n",  # layer 1 (unflagged, < max_flagged_layer)
             ";TYPE:Sparse infill\n",
-            "G1 X30 Y10 E15.0\n",  # offset active -> shifted to E14.00000
+            "G1 X30 Y10 E15.0\n",  # offset active -> fast-path shifted to E14.00000 (not parsed)
+            "G1 X32 Y10 E16.0\n",  # offset active -> shifted to E15.00000 (lazily flushed at G92)
             "G92 E0\n",  # clears offset -> fast path re-enabled
             "G1 X35 Y10 E2.0\n",  # fast path (skipped)
             "G1 X40 Y10 E5.0\n",  # fast path (lazily resolved at L2 entry)
@@ -574,7 +660,8 @@ class TestUnflaggedFastPath:
             "G1 X50 Y10 E15.0\n",  # delta=10 * 0.9 = 9 -> out_e=14.00000 (offset = -1.0)
             ";LAYER_CHANGE\n",  # layer 3 (unflagged, > max_flagged_layer)
             ";TYPE:Outer wall\n",
-            "G1 X60 Y10 E20.0\n",  # offset active -> shifted to E19.00000
+            "G1 X60 Y10 E20.0\n",  # offset active -> fast-path shifted to E19.00000 (not parsed)
+            "G1 X62 Y10 E22.0\n",  # offset active -> shifted to E21.00000 (lazily flushed at G92)
             "G92 E0\n",  # clears offset -> enters tail passthrough
             "G1 X70 Y10 E4.0\n",  # tail passthrough (never parsed)
         ]
@@ -585,19 +672,75 @@ class TestUnflaggedFastPath:
         assert counters.g92_resyncs_emitted == 0
         assert "G1 X20 Y10 E9.00000\n" in out
         assert "G1 X30 Y10 E14.00000\n" in out
+        assert "G1 X32 Y10 E15.00000\n" in out
         assert "G1 X35 Y10 E2.0\n" in out
         assert "G1 X40 Y10 E5.0\n" in out
         assert "G1 X50 Y10 E14.00000\n" in out
         assert "G1 X60 Y10 E19.00000\n" in out
+        assert "G1 X62 Y10 E21.00000\n" in out
         assert "G1 X70 Y10 E4.0\n" in out
 
-        # Offset-active moves were parsed; interior fast-path and tail moves were not
-        assert "G1 X30 Y10 E15.0\n" in parsed_lines
-        assert "G1 X60 Y10 E20.0\n" in parsed_lines
+        # Interior offset-active, zero-offset fast-path, and tail moves all skip parse_line
+        assert "G1 X30 Y10 E15.0\n" not in parsed_lines
+        assert "G1 X60 Y10 E20.0\n" not in parsed_lines
         assert "G1 X35 Y10 E2.0\n" not in parsed_lines
         assert "G1 X70 Y10 E4.0\n" not in parsed_lines
 
-    def test_emit_debug_comments_and_thumbnails_in_tail_passthrough(self) -> None:
+    def test_m82_g92_without_e_keeps_tail_passthrough_disabled_with_nonzero_offset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (flagged)
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E10.0\n",  # out_e = 9.0, in_e = 10.0 (offset = -1.0)
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, > max_flagged_layer)
+            ";TYPE:Outer wall\n",
+            "G1 X30 Y10 E15.0\n",  # shifted by -1.0 -> E14.00000
+            "G92 X0 Y0\n",  # no E param -> offset remains -1.0, must NOT enter tail passthrough
+            "G1 X10 Y10 E20.0\n",  # must still be shifted by -1.0 -> E19.00000
+        ]
+        stats, skip_reason = analyze_stream(lines, cfg)
+        assert skip_reason is None
+
+        out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
+
+        assert tail_calls == 0
+        assert "G1 X20 Y10 E9.00000\n" in out
+        assert "G1 X30 Y10 E14.00000\n" in out
+        assert "G92 X0 Y0\n" in out
+        assert "G1 X10 Y10 E19.00000\n" in out
+
+    def test_emit_debug_comments_and_thumbnails_in_tail_passthrough(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
         cfg = HullGuardConfig(emit_debug_comments=True, solid_flow_mult=0.90)
         lines = [
             "M83\n",
@@ -615,8 +758,10 @@ class TestUnflaggedFastPath:
             "G1 X30 Y10 E2.0\n",
         ]
         stats, _ = analyze_stream(lines, cfg)
+        assert [s.uses_absolute_e for s in stats] == [False, False, False]
         out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
 
+        assert tail_calls == 1
         debug_lines = [ln for ln in out if ln.startswith("; HULLGUARD_DEBUG ")]
         assert debug_lines == [
             "; HULLGUARD_DEBUG layer=0 flagged=1 solid_e=10.000 mult=0.900\n",
@@ -625,6 +770,186 @@ class TestUnflaggedFastPath:
         ]
         assert "; THUMBNAIL_BLOCK_START\n" in out
         assert "; THUMBNAIL_BLOCK_END\n" in out
+
+    def test_m83_tail_passthrough_with_g91_g90_end_gcode(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E10.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X20 Y10 E1.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X30 Y10 E2.0\n",
+            "G91\n",
+            "G1 Z5 F600\n",
+            "G90\n",
+            "M84\n",
+        ]
+        stats, skip_reason = analyze_stream(lines, cfg)
+        assert skip_reason is None
+        assert [s.uses_absolute_e for s in stats] == [False, False, False]
+
+        out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
+        assert tail_calls == 1
+        assert "G1 X10 Y10 E9.00000\n" in out
+        assert "G1 X20 Y10 E1.0\n" in out
+        assert "G1 X30 Y10 E2.0\n" in out
+        assert out[-4:] == ["G91\n", "G1 Z5 F600\n", "G90\n", "M84\n"]
+
+    def test_m83_mid_tail_switch_to_m82_preserves_offset_and_defers_tail_passthrough(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_layers: list[int] = []
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(line_iter, layer_idx, *args, **kwargs):  # type: ignore[no-untyped-def]
+            tail_layers.append(layer_idx)
+            return orig_tail(line_iter, layer_idx, *args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (flagged): in_e=10, out_e=9 -> offset=-1.0
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E10.0\n",
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged M83, before M82 layer)
+            ";TYPE:Outer wall\n",
+            "G1 X20 Y10 E2.0\n",
+            ";LAYER_CHANGE\n",  # layer 2 (switches to M82, then back to M83)
+            ";TYPE:Outer wall\n",
+            "M82\n",
+            "G1 X30 Y10 E20.0\n",  # must be shifted by -1.0 -> E19.00000
+            "M83\n",
+            "G1 X35 Y10 E1.0\n",
+            ";LAYER_CHANGE\n",  # layer 3 (pure M83 after last_absolute_e_layer=2)
+            ";TYPE:Outer wall\n",
+            "G1 X40 Y10 E1.5\n",
+        ]
+        stats, skip_reason = analyze_stream(lines, cfg)
+        assert skip_reason is None
+        assert [s.uses_absolute_e for s in stats] == [False, False, True, False]
+
+        out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
+        assert tail_layers == [3]
+        assert "G1 X10 Y10 E9.00000\n" in out
+        assert "G1 X20 Y10 E2.0\n" in out
+        assert "G1 X30 Y10 E19.00000\n" in out
+        assert "G1 X35 Y10 E1.0\n" in out
+        assert "G1 X40 Y10 E1.5\n" in out
+
+    def test_implicit_g91_to_g90_switch_in_tail_preserves_offset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "G91\n",  # implicit relative E (explicit_e_mode=False)
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (flagged): in_e=10, out_e=9 -> offset=-1.0
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y0 E10.0\n",
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, switches to G90 -> absolute E)
+            ";TYPE:Outer wall\n",
+            "G90\n",
+            "G1 X20 Y10 E25.0\n",  # must be shifted by -1.0 -> E24.00000
+        ]
+        stats, skip_reason = analyze_stream(lines, cfg)
+        assert skip_reason is None
+        assert [s.uses_absolute_e for s in stats] == [False, True]
+
+        out = list(rewrite_stream(lines, stats, {0: 0.90}, cfg, "1.0.0"))
+        assert tail_calls == 0
+        assert "G1 X10 Y0 E9.00000\n" in out
+        assert "G1 X20 Y10 E24.00000\n" in out
+
+    def test_m83_empty_or_manual_layer_stats_disables_tail_passthrough(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        tail_calls = 0
+        orig_tail = rewriter_mod._emit_tail_passthrough
+
+        def spy_tail(*args, **kwargs):  # type: ignore[no-untyped-def]
+            nonlocal tail_calls
+            tail_calls += 1
+            return orig_tail(*args, **kwargs)
+
+        monkeypatch.setattr(rewriter_mod, "_emit_tail_passthrough", spy_tail)
+
+        cfg = HullGuardConfig(solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E10.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X20 Y10 E1.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X30 Y10 E2.0\n",
+        ]
+
+        # Empty layer_stats safely falls back to the unflagged-layer loop.
+        out_empty = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+        assert tail_calls == 0
+        assert "G1 X10 Y10 E9.00000\n" in out_empty
+        assert "G1 X20 Y10 E1.0\n" in out_empty
+        assert "G1 X30 Y10 E2.0\n" in out_empty
+
+        # Manually constructed LayerStats default to uses_absolute_e=True.
+        manual_stats = [
+            LayerStats(
+                index=i,
+                z_height=0.2 * (i + 1),
+                layer_height=0.2,
+                solid_infill_e=0.0,
+                total_solid_e=0.0,
+                sparse_infill_e=0.0,
+                bridge_e=0.0,
+            )
+            for i in range(3)
+        ]
+        assert all(s.uses_absolute_e for s in manual_stats)
+        out_manual = list(rewrite_stream(lines, manual_stats, {0: 0.90}, cfg, "1.0.0"))
+        assert tail_calls == 0
+        assert out_manual == out_empty
 
     def test_empty_flagged_layers_tail_passthrough_preserves_sentinel_and_lines(self) -> None:
         cfg = HullGuardConfig(emit_debug_comments=False)
@@ -800,6 +1125,319 @@ class TestUnflaggedFastPath:
         assert state.in_e == 7.0
         assert state.out_e == 7.0
 
+    def test_offset_active_fast_path_formatting_comments_checksums_and_separators(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E10.0\n",  # out_e = 9.0, in_e = 10.0 -> e_offset = -1.0
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, offset = -1.0)
+            ";TYPE:Outer wall\n",
+            "G0 X25 Y10 ; travel with E99.9 in comment\n",  # no E in code -> unchanged
+            "G1 X30 Y10 E12.0 ; keep E99.9 comment\n",  # inline comment with E
+            "G1 X35 Y10 E14.5*42 ; with checksum\n",  # checksum + comment
+            "G1\tX40\t\te16.5\tF3000\n",  # tabs + lowercase e
+            "G1  X45   E+18.25   F3000\n",  # multi-space + explicit plus
+            "  G1 X50 Y10 e20.0*99\r\n",  # leading spaces + lowercase e + checksum + CRLF
+            "G1 X55 Y10 E1.0\n",  # 1.0 + (-1.0) -> 0.00000 (never -0.00000)
+            "G1 X60 Y10 E22.0",  # no trailing newline
+        ]
+        out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+
+        assert "G0 X25 Y10 ; travel with E99.9 in comment\n" in out
+        assert "G1 X30 Y10 E11.00000 ; keep E99.9 comment\n" in out
+        assert "G1 X35 Y10 E13.50000*42 ; with checksum\n" in out
+        assert "G1\tX40\t\tE15.50000\tF3000\n" in out
+        assert "G1  X45   E17.25000   F3000\n" in out
+        assert "  G1 X50 Y10 E19.00000*99\r\n" in out
+        assert "G1 X55 Y10 E0.00000\n" in out
+        assert "G1 X60 Y10 E21.00000" in out
+        assert all("-0.00000" not in ln for ln in out)
+
+        # None of these canonical unflagged lines needed parse_line
+        for fast_line in lines[8:]:
+            assert fast_line not in parsed_lines
+
+    def test_offset_active_fast_path_non_canonical_fallbacks_and_mode_switches(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G90\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E10.0\n",  # out_e = 9.0, in_e = 10.0 (offset = -1.0)
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, offset = -1.0)
+            ";TYPE:Outer wall\n",
+            "G1 X25 Y10 E12.0\n",  # fast path -> E11.00000 (not parsed)
+            "N10 G1 X30 Y10 E14.0\n",  # N line-numbered -> fallback -> E13.00000
+            "g1 X32 Y10 E15.0\n",  # lowercase g -> fallback -> E14.00000
+            "G01 X34 Y10 E16.0\n",  # zero-padded G01 -> fallback -> E15.00000
+            "G1 X36 Y10 E17.0 E18.0\n",  # duplicate E -> fallback -> E17.00000 (last wins: 18-1=17)
+            "G91\n",  # relative XYZ -> fast path disabled
+            "G1 X2 Y0 E20.0\n",  # slow path -> E19.00000
+            "G90\n",  # back to absolute XYZ -> fast path active again
+            "G1 X40 Y10 E22.0\n",  # fast path -> E21.00000
+            "M83\n",  # switch to relative E -> no shifting
+            "G1 X45 Y10 E2.5\n",  # M83 unflagged interior -> unchanged (not parsed)
+            "G1 X46 Y10 E1.0\n",  # M83 unflagged trailing -> lazily flushed at M82
+            "M82\n",  # back to absolute E (offset still -1.0)
+            "G1 X50 Y10 E25.0\n",  # fast path -> E24.00000
+            "G92 E0\n",  # clears offset
+            "G1 X55 Y10 E3.0\n",  # zero offset -> unchanged
+        ]
+        out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+
+        assert "G1 X25 Y10 E11.00000\n" in out
+        assert "N10 G1 X30 Y10 E13.00000\n" in out
+        assert "g1 X32 Y10 E14.00000\n" in out
+        assert "G01 X34 Y10 E15.00000\n" in out
+        assert "G1 X36 Y10 E17.00000\n" in out
+        assert "G1 X2 Y0 E19.00000\n" in out
+        assert "G1 X40 Y10 E21.00000\n" in out
+        assert "G1 X45 Y10 E2.5\n" in out
+        assert "G1 X50 Y10 E24.00000\n" in out
+        assert "G1 X55 Y10 E3.0\n" in out
+
+        assert "N10 G1 X30 Y10 E14.0\n" in parsed_lines
+        assert "g1 X32 Y10 E15.0\n" in parsed_lines
+        assert "G01 X34 Y10 E16.0\n" in parsed_lines
+        assert "G1 X36 Y10 E17.0 E18.0\n" in parsed_lines
+        assert "G1 X45 Y10 E2.5\n" not in parsed_lines
+
+    def test_offset_active_fast_path_lazy_xye_carryover_into_flagged_layer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (flagged)
+            ";TYPE:Internal solid infill\n",
+            "G1 X10.0 Y10.0 F3000\n",
+            "G1 X20.0 Y10.0 E10.0\n",  # out_e = 9.0, in_e = 10.0 (offset = -1.0)
+            ";LAYER_CHANGE\n",  # layer 1 (unflagged, offset = -1.0)
+            ";TYPE:Outer wall\n",
+            "G1 X25.0 Y15.0 E12.0\n",  # interior fast-path move (never parsed)
+            "G1 X30.0 E15.0\n",  # updates last_x_line and last_e_line -> E14.00000
+            "G1 Y25.0 ; travel only\n",  # updates last_y_line, keeps last_e_line -> unchanged
+            ";LAYER_CHANGE\n",  # layer 2 (flagged) -> flushes X=30, Y=25, in_e=15, out_e=14
+            ";TYPE:Internal solid infill\n",
+            "G1 X30.0 Y25.0 E17.0\n",  # repeated XY (30, 25) -> NOT scaled, out_e = 14 + 2 = 16
+            "G1 X40.0 Y25.0 E27.0\n",  # delta_e = 10 * 0.9 = 9 -> out_e = 16 + 9 = 25.00000
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {0: 0.90, 2: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert counters.moves_flow_scaled == 2
+        assert "G1 X25.0 Y15.0 E11.00000\n" in out
+        assert "G1 X30.0 E14.00000\n" in out
+        assert "G1 Y25.0 ; travel only\n" in out
+        assert "G1 X30.0 Y25.0 E16.00000\n" in out
+        assert "G1 X40.0 Y25.0 E25.00000\n" in out
+        assert "G1 X25.0 Y15.0 E12.0\n" not in parsed_lines
+
+    @pytest.mark.parametrize(
+        "bad_line",
+        [
+            "G1 X30 Y10 Efoo\n",
+            "G1 X30 Y10 E\n",
+            "G1 X30 Y10 Einf\n",
+            "G1 X30 Y10 Enan\n",
+            "G1 X30 Y10 E15.0*abc\n",
+            "G1 X30 Y10 E15.0*42 F3000\n",
+            "G1 X30 Y10 Ebad*42\n",
+        ],
+    )
+    def test_offset_active_fast_path_malformed_e_raises_value_error(self, bad_line: str) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E10.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            bad_line,
+        ]
+        with pytest.raises(ValueError):
+            list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+
+    def test_shift_e_token_fast_direct_edge_cases(self) -> None:
+        from hullguard.rewriter import _shift_e_token_fast
+
+        # No E token at all
+        assert _shift_e_token_fast("G1 X10 Y20 F3000\n", "G1 X10 Y20 F3000\n", -1.0) is None
+        # Duplicate uppercase E / mixed case / tab separators
+        assert _shift_e_token_fast("G1 X10 E1.0 E2.0\n", "G1 X10 E1.0 E2.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1 X10 E1.0 e2.0\n", "G1 X10 E1.0 e2.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1 X10 E1.0\tE2.0\n", "G1 X10 E1.0\tE2.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1 X10 e1.0 e2.0\n", "G1 X10 e1.0 e2.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1\tX10\tE1.0 e2.0\n", "G1\tX10\tE1.0 e2.0\n", -1.0) is None
+        # Tab-separated uppercase E without space-E
+        assert (
+            _shift_e_token_fast("G1\tX10\tE5.0\n", "G1\tX10\tE5.0\n", -1.0) == "G1\tX10\tE4.00000\n"
+        )
+        # Bare G1 with tab E and inline comment
+        assert _shift_e_token_fast("G1\tE5.0\t; c\n", "G1\tE5.0\t", -1.0) == "G1\tE4.00000\t; c\n"
+        # Positive offset and exact zero normalization
+        assert (
+            _shift_e_token_fast("G1 X10 E1.0\n", "G1 X10 E1.0\n", -1.0 - 1e-11)
+            == "G1 X10 E0.00000\n"
+        )
+        assert _shift_e_token_fast("G1 X10 E1.0\n", "G1 X10 E1.0\n", 2.5) == "G1 X10 E3.50000\n"
+
+    @pytest.mark.parametrize(
+        ("mode", "resync_mode"),
+        [
+            ("M82", "local_g92"),
+            ("M82", "offset_propagate"),
+            ("M83", "local_g92"),
+        ],
+    )
+    def test_hoisted_unflagged_loop_edge_cases_and_parse_skip(
+        self,
+        mode: str,
+        resync_mode: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        is_m82 = mode == "M82"
+        cfg = HullGuardConfig(
+            m82_resync_mode=resync_mode,  # type: ignore[arg-type]
+            solid_flow_mult=0.90,
+            emit_debug_comments=True,
+        )
+        lines = [
+            f"\ufeff{mode}\n",
+            "G90\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 0 (unflagged, zero offset)
+            ";TYPE:Outer wall\n",
+            "G1 X10.0 Y10.0 E2.0\n",  # canonical fast path (skipped)
+            "  G1 X12.0 Y10.0 E3.0\n",  # indented non-canonical G1 with X/Y/E (skipped)
+            "  G1 F3000\n",  # indented non-canonical G1 without X/Y/E (skipped)
+            "; THUMBNAIL_BLOCK_START\n",  # breaks out of inner loop -> outer thumbnail mode
+            ";LAYER_CHANGE\n",  # fake layer change inside thumbnail must be ignored
+            "; THUMBNAIL_BLOCK_END\n",
+            "G1 X14.0 Y12.0 E4.0\n",  # re-enters hoisted inner loop (skipped)
+            ";LAYER_CHANGE\n",  # layer 1 (flagged)
+            "",  # empty line on flagged layer
+            "   \n",  # whitespace-only line on flagged layer
+            ";TYPE:Outer wall\n",
+            "G1 F2400\n",  # non-target flagged move without X/Y/E
+            ";TYPE:Internal solid infill\n",
+            f"G1 X14.0 Y12.0 E{'5.0' if is_m82 else '1.0'}\n",  # stationary at (14, 12) -> unscaled
+            f"G1 X24.0 Y12.0 E{'15.0' if is_m82 else '10.0'}\n",  # delta=10 -> scaled to 9
+            ";WIPE_START\n",
+            f"G1 X25.0 Y12.0 E{'14.5' if is_m82 else '-0.5'} E{'14.0' if is_m82 else '-0.5'}\n",
+            ";WIPE_END\n",
+            ";LAYER_CHANGE\n",  # layer 2 (unflagged; offset active in M82 offset_propagate)
+            ";TYPE:Outer wall\n",
+            f"G1 X28.0 Y12.0 E{'16.0' if is_m82 else '2.0'}\n",  # interior canonical (skipped)
+            f"G1 X30.0 Y12.0 E{'18.0' if is_m82 else '4.0'}\n",  # trailing E before fallback
+            "  G0 Y13.0\n",  # indented non-canonical G0 without X or E (skipped)
+            "  G0 X32.0\n",  # indented non-canonical G0 without Y or E (skipped)
+            f"  G1 X35.0 Y15.0 E{'20.0' if is_m82 else '2.0'} E{'21.0' if is_m82 else '2.0'}\n",
+            "M106 S128\n",  # non-modal command (skipped)
+            "G91\n",  # modal switch breaks out of inner loop
+            f"G1 X2.0 Y0.0 E{'22.0' if is_m82 else '1.0'}\n",
+            "G90\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",  # layer 3 (flagged)
+            ";TYPE:Internal solid infill\n",
+            "G1 X37.0 Y15.0 E2.0\n",  # stationary at (37, 15) -> unscaled
+            f"G1 X47.0 Y15.0 E{'12.0' if is_m82 else '10.0'}\n",  # delta=10 -> scaled to 9
+        ]
+
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {1: 0.90, 3: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert out[0] == f"{mode}\n"
+        assert counters.moves_flow_scaled == 2
+        debug_lines = [ln for ln in out if ln.startswith("; HULLGUARD_DEBUG ")]
+        assert len(debug_lines) == 4
+        assert "; HULLGUARD_DEBUG layer=0 flagged=0 solid_e=0.000 mult=1.000\n" in debug_lines
+        assert "; HULLGUARD_DEBUG layer=1 flagged=1 solid_e=0.000 mult=0.900\n" in debug_lines
+        assert "; HULLGUARD_DEBUG layer=2 flagged=0 solid_e=0.000 mult=1.000\n" in debug_lines
+        assert "; HULLGUARD_DEBUG layer=3 flagged=1 solid_e=0.000 mult=0.900\n" in debug_lines
+
+        # Interior unflagged canonical, indented non-canonical, and non-modal lines skip parse_line
+        for skipped in (lines[5], lines[6], lines[7], lines[25], lines[30]):
+            assert skipped not in parsed_lines
+
+        if is_m82 and resync_mode == "offset_propagate":
+            assert counters.g92_resyncs_emitted == 0
+            assert "G1 X28.0 Y12.0 E15.00000\n" in out
+            assert "G1 X30.0 Y12.0 E17.00000\n" in out
+            # Duplicate-E indented G1 fell back to parse_line and shifted last E (21 - 1 = 20)
+            assert lines[29] in parsed_lines
+            assert "  G1 X35.0 Y15.0 E20.00000\n" in out
+        elif is_m82:
+            assert counters.g92_resyncs_emitted == 2
+            assert "G1 X30.0 Y12.0 E18.0\n" in out
+            assert out[-1] == "G92 E12.00000\n"
+        else:
+            assert counters.g92_resyncs_emitted == 0
+            assert "G1 X30.0 Y12.0 E4.0\n" in out
+
+        # Layer 3 stationary check proves lazy X/Y/E flushed accurately across thumbnail + G91/G90
+        assert "G1 X37.0 Y15.0 E2.0\n" in out
+        assert "G1 X47.0 Y15.0 E11.00000\n" in out if is_m82 else "G1 X47.0 Y15.0 E9.00000\n" in out
+
 
 class TestPass1Pass2Equivalence:
     def test_m82_g90_g91_g92_arcs_wipes_and_prelayer_moves_equivalence(self) -> None:
@@ -893,3 +1531,706 @@ class TestPass1Pass2Equivalence:
         new_stats, new_reason = analyze_stream(out, cfg)
         assert new_reason is None
         assert new_stats[0].solid_infill_e == pytest.approx(20.0 * 0.85, abs=1e-4)
+
+
+class TestFlaggedLayerFastPath:
+    @pytest.mark.parametrize(
+        ("mode", "resync_mode", "line_ending"),
+        [
+            ("M82", "local_g92", "\n"),
+            ("M82", "offset_propagate", "\n"),
+            ("M82", "local_g92", "\r\n"),
+            ("M83", "local_g92", "\n"),
+            ("M83", "local_g92", "\r\n"),
+        ],
+    )
+    def test_flagged_layer_equivalence_against_slow_path_reference(
+        self,
+        mode: str,
+        resync_mode: str,
+        line_ending: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        nl = line_ending
+        is_m82 = mode == "M82"
+        cfg = HullGuardConfig(
+            m82_resync_mode=resync_mode,  # type: ignore[arg-type]
+            solid_flow_mult=0.90,
+            emit_debug_comments=True,
+        )
+        lines = [
+            f"; HEADER_BLOCK_END{nl}",
+            f"{mode}{nl}",
+            f"G90{nl}",
+            f"G92 E0{nl}",
+            f";LAYER_CHANGE{nl}",
+            f";TYPE:Outer wall{nl}",
+            f"G1 X10.0 Y10.0 E2.0 F1800{nl}",
+            f";LAYER_CHANGE{nl}",  # Layer 1: flagged (mult=0.90)
+            f";TYPE:Outer wall{nl}",  # Non-target on flagged layer
+            f"G1 X15.0 Y10.0 E{'4.0' if is_m82 else '2.0'}{nl}",
+            f"G1 X20.0 Y10.0 E{'6.0' if is_m82 else '2.0'} ; wall comment{nl}",
+            f";TYPE:Internal solid infill{nl}",  # Target feature starts
+            f"M106 S255{nl}",  # Non-motion non-modal command inside target
+            f"G0 X20.0 Y10.0{nl}",  # G0 travel without E -> slow path fallback
+            f"G1 X20.0 Y10.0 E{'8.0' if is_m82 else '2.0'}{nl}",  # Zero XY disp -> scale=1.0
+            f"G1  X30.0  Y10.0  E{'18.0' if is_m82 else '10.0'} ; solid move{nl}",  # Scaled!
+            f"G1 E{'17.2' if is_m82 else '-0.8'} F2400 ; retract{nl}",  # Retraction -> scale=1.0
+            f"G1 E{'18.0' if is_m82 else '0.8'} F2400 ; unretract{nl}",  # E-only -> scale=1.0
+            f"G1 X30.0 Y10.0 E{'19.0' if is_m82 else '1.0'}{nl}",  # Zero XY disp with offset active
+            f";WIPE_START{nl}",  # Wipe inside target (no G92 flush in local_g92!)
+            f"G1 X31.0 Y10.0 E{'18.7' if is_m82 else '-0.3'}{nl}",  # Shifted in M82, untouched M83
+            f"G1 X32.0 Y10.0 E{'18.5' if is_m82 else '-0.2'}{nl}",
+            f";WIPE_END{nl}",  # Resumes target after flushing lazy wipe state
+            f"G1 X32.0 Y10.0 E{'19.0' if is_m82 else '0.5'}{nl}",  # Zero XY disp after wipe!
+            f"  G1 X42.0 Y10.0 e{'29.0' if is_m82 else '10.0'}{nl}",  # Leading spaces + lowercase e
+            f"G1 X42.0 Y10.0 I5.0 J0.0 E{'30.0' if is_m82 else '1.0'}{nl}",  # G1 I/J, no XY
+            f"G2 X52.0 Y10.0 I5.0 J0.0 E{'35.0' if is_m82 else '5.0'} ; cw arc{nl}",  # G2 scaled
+            f"G3 X52.0 Y10.0 I-5.0 J0.0 E{'40.0' if is_m82 else '5.0'}{nl}",  # Full-circle G3
+            f"  G2 i3.0 j0.0 e{'43.0' if is_m82 else '3.0'}{nl}",  # Full-circle G2 w/o XY
+            f"G3 X56.0 Y14.0 R4.0 E{'47.0' if is_m82 else '4.0'}{nl}",  # G3 w/ R -> scaled
+            f"G2 X56.0 Y14.0 K2.0 E{'48.0' if is_m82 else '1.0'}{nl}",  # G2 K only, no XY
+            f"G3 X56.0 Y14.0 E{'49.0' if is_m82 else '1.0'}{nl}",  # G3 w/o I/J/R, no XY -> unscaled
+            f"G2 X58.0 Y14.0 E{'51.0' if is_m82 else '2.0'}{nl}",  # G2 w/o I/J/R, w/ XY -> scaled
+            f"G3 X60.0 Y14.0 I1.0 J0.0{nl}",  # G3 without E -> unscaled, updates XY
+            f"G2 X60.0 Y14.0 I1.0 J0.0 E{'50.5' if is_m82 else '-0.5'}{nl}",  # G2 retract
+            f"G2 X62.0 Y14.0 I1.0 J0.0 E{'52.5' if is_m82 else '2.0'}*42 ; csum{nl}",  # Arc csum
+            f"G3\tX64.0\tY14.0\tI1.0\tJ0.0\tE{'54.5' if is_m82 else '2.0'}{nl}",  # Arc tab fallback
+            f"G1 X68.0 Y10.0 E{'64.5' if is_m82 else '10.0'}*42 ; csum{nl}",  # Checksum fallback
+            f"G1\tX72.0\tY10.0\tE{'74.5' if is_m82 else '10.0'}{nl}",  # Tab fallback
+            f"G91{nl}",  # Relative XYZ disables fast path
+            f"G1 X5.0 Y0.0 E{'79.5' if is_m82 else '5.0'}{nl}",
+            f"G90{nl}",  # Absolute XYZ re-enables fast path
+            f"G92 E0{nl}",  # Reset E inside flagged layer
+            f"G1 X80.0 Y10.0 E10.0{nl}",  # Scaled after G92
+            f";TYPE:Top surface{nl}",  # Non-target flushes local_g92
+            f"G1 X90.0 Y10.0 E{'15.0' if is_m82 else '5.0'}{nl}",
+            f";LAYER_CHANGE{nl}",  # Layer 2: flagged with mult=1.0 (no-op mult)
+            f";TYPE:Internal solid infill{nl}",
+            f"G2 X95.0 Y10.0 I2.5 J0.0 E{'20.0' if is_m82 else '5.0'}",  # No trailing newline
+        ]
+
+        fast_counters = RewriteCounters()
+        fast_out = list(
+            rewrite_stream(
+                lines,
+                [],
+                {1: 0.90, 2: 1.0},
+                cfg,
+                "1.0.0",
+                line_ending=line_ending,
+                counters=fast_counters,
+            )
+        )
+
+        # Force fallback to slow path for target moves and verify byte-for-byte identity
+        monkeypatch.setattr(rewriter_mod, "_rewrite_target_move_fast", lambda *_a, **_kw: None)
+        slow_counters = RewriteCounters()
+        slow_out = list(
+            rewrite_stream(
+                lines,
+                [],
+                {1: 0.90, 2: 1.0},
+                cfg,
+                "1.0.0",
+                line_ending=line_ending,
+                counters=slow_counters,
+            )
+        )
+
+        assert fast_out == slow_out
+        assert fast_counters == slow_counters
+        assert fast_counters.moves_flow_scaled == 13
+        if is_m82 and resync_mode == "local_g92":
+            assert fast_counters.g92_resyncs_emitted == 1
+        else:
+            assert fast_counters.g92_resyncs_emitted == 0
+
+    @pytest.mark.parametrize("mode", ["M82", "M83"])
+    def test_flagged_layer_skips_parse_line_and_regex_replace_on_canonical_moves(
+        self,
+        mode: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        regex_replace_calls: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+        orig_replace = rewriter_mod._replace_param_token
+
+        def spy_parse(line: str):  # type: ignore[no-untyped-def]
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        def spy_replace(code: str, letter: str, formatted_val: str) -> str:
+            regex_replace_calls.append(code)
+            return orig_replace(code, letter, formatted_val)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+        monkeypatch.setattr(rewriter_mod, "_replace_param_token", spy_replace)
+
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        is_m82 = mode == "M82"
+        lines = [
+            f"{mode}\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Outer wall\n",
+            "G1 X10.0 Y10.0 E2.0\n",  # Non-target fast path (not parsed)
+            f"G1 X15.0 Y10.0 E{'4.0' if is_m82 else '2.0'}\n",  # Flushed at ;TYPE comment
+            ";TYPE:Internal solid infill\n",
+            f"G1 X25.0 Y10.0 E{'14.0' if is_m82 else '10.0'}\n",  # Target G1 fast path
+            f"G2 X35.0 Y10.0 I5.0 J0.0 E{'24.0' if is_m82 else '10.0'}\n",  # Target G2 fast path
+            f"G3 X35.0 Y10.0 I-5.0 J0.0 E{'34.0' if is_m82 else '10.0'}\n",  # Full-circle G3 fast
+            "G1 X40.0 Y10.0\n",  # Target travel without E -> fast path
+            "M106 S200\n",  # Non-modal command inside target -> fast path
+            ";WIPE_START\n",
+            f"G1 X41.0 Y10.0 E{'33.5' if is_m82 else '-0.5'}\n",  # Wipe interior fast path
+            f"G1 X42.0 Y10.0 E{'33.0' if is_m82 else '-0.5'}\n",  # Wipe last (flushed at WIPE_END)
+            ";WIPE_END\n",
+            f"G3 X52.0 Y10.0 R5.0 E{'43.0' if is_m82 else '10.0'}\n",  # Post-wipe G3 fast path
+            ";TYPE:Top surface\n",
+            f"G1 X60.0 Y10.0 E{'46.0' if is_m82 else '3.0'}\n",  # Post-resync non-target fast path
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0", counters=counters))
+
+        assert counters.moves_flow_scaled == 4
+        assert regex_replace_calls == []
+        # Interior non-target, target G1/G2/G3, travel, M106, wipe interior, post-wipe G3,
+        # and post-resync moves all bypassed parse_line completely
+        for skipped in (
+            lines[4],
+            lines[7],
+            lines[8],
+            lines[9],
+            lines[10],
+            lines[11],
+            lines[13],
+            lines[16],
+            lines[18],
+        ):
+            assert skipped not in parsed_lines
+        if is_m82:
+            assert "G1 X25.0 Y10.0 E13.00000\n" in out
+            assert "G2 X35.0 Y10.0 I5.0 J0.0 E22.00000\n" in out
+            assert "G3 X35.0 Y10.0 I-5.0 J0.0 E31.00000\n" in out
+            assert "G1 X41.0 Y10.0 E30.50000\n" in out
+            assert "G3 X52.0 Y10.0 R5.0 E39.00000\n" in out
+            assert "G92 E43.00000\n" in out
+        else:
+            assert "G1 X25.0 Y10.0 E9.00000\n" in out
+            assert "G2 X35.0 Y10.0 I5.0 J0.0 E9.00000\n" in out
+            assert "G3 X35.0 Y10.0 I-5.0 J0.0 E9.00000\n" in out
+            assert "G3 X52.0 Y10.0 R5.0 E9.00000\n" in out
+
+    @pytest.mark.parametrize(
+        "bad_line",
+        [
+            "G1 X20 Y10 E\n",
+            "G1 123 Y10 E10.0\n",
+            "G1 X20 Y10 Efoo\n",
+            "G1 X20 Y10 Einf\n",
+            "G1 X20 Y10 Enan\n",
+            "G1 X20 Ybad E10.0\n",
+            "G2 X20 Y10 Iinf J0.0 E10.0\n",
+            "G3 X20 Y10 Rnan E10.0\n",
+            "G2 X20 Y10 Kbad E10.0\n",
+            "G3 X20 Y10 I E10.0\n",
+        ],
+    )
+    def test_target_move_fast_path_malformed_tokens_raise_value_error(self, bad_line: str) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            bad_line,
+        ]
+        with pytest.raises(ValueError):
+            list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+
+    def test_rewrite_target_move_fast_direct_edge_cases(self) -> None:
+        from hullguard.models import ExtrusionMode, RewriteState
+        from hullguard.rewriter import _rewrite_target_move_fast
+
+        # Duplicate X, Y, E return None without mutating state (for both linear and arc moves)
+        for dup_line, is_arc_cmd in (
+            ("G1 X10 X20 E5.0\n", False),
+            ("G1 Y10 Y20 E5.0\n", False),
+            ("G1 X10 Y10 E1.0 E2.0\n", False),
+            ("G2 X10 X20 I5.0 J0.0 E5.0\n", True),
+            ("G3 X10 Y10 R5.0 E1.0 E2.0\n", True),
+        ):
+            st = RewriteState(extrusion_mode=ExtrusionMode.RELATIVE, cur_x=0.0, cur_y=0.0)
+            assert _rewrite_target_move_fast(dup_line, 2, st, 0.90, True, None, is_arc_cmd) is None
+            assert st.cur_x == 0.0
+            assert st.cur_y == 0.0
+            assert st.in_e == 0.0
+            assert st.out_e == 0.0
+
+        # M83 negative-zero / tiny positive normalization with counters=None
+        st_rel = RewriteState(extrusion_mode=ExtrusionMode.RELATIVE, cur_x=0.0, cur_y=0.0)
+        assert (
+            _rewrite_target_move_fast("G1 X10 Y0 E1e-11\n", 2, st_rel, 0.90, False, None)
+            == "G1 X10 Y0 E0.00000\n"
+        )
+
+        # M82 negative-zero normalization with counters=None and CRLF ending
+        st_abs = RewriteState(
+            extrusion_mode=ExtrusionMode.ABSOLUTE,
+            cur_x=0.0,
+            cur_y=0.0,
+            in_e=0.0,
+            out_e=-1.0,
+        )
+        assert (
+            _rewrite_target_move_fast("G1 X10 Y0 E1.0\r\n", 2, st_abs, 1.0, True, None)
+            == "G1 X10 Y0 E0.00000\r\n"
+        )
+        assert st_abs.needs_m82_resync is True
+
+        # Full-circle G2/G3 scales in M83 even with zero XY displacement; G1 with I/J does not
+        st_arc = RewriteState(extrusion_mode=ExtrusionMode.RELATIVE, cur_x=10.0, cur_y=10.0)
+        assert (
+            _rewrite_target_move_fast(
+                "G2 X10.0 Y10.0 I5.0 J0.0 E10.0\n", 2, st_arc, 0.90, False, None, True
+            )
+            == "G2 X10.0 Y10.0 I5.0 J0.0 E9.00000\n"
+        )
+        assert (
+            _rewrite_target_move_fast(
+                "G1 X10.0 Y10.0 I5.0 J0.0 E10.0\n", 2, st_arc, 0.90, False, None, False
+            )
+            == "G1 X10.0 Y10.0 I5.0 J0.0 E10.0\n"
+        )
+        # G2 with K only (no I/J/R) and zero XY displacement does not scale
+        assert (
+            _rewrite_target_move_fast(
+                "G2 X10.0 Y10.0 K2.0 E10.0\n", 2, st_arc, 0.90, False, None, True
+            )
+            == "G2 X10.0 Y10.0 K2.0 E10.0\n"
+        )
+
+
+class TestRewriterCorrectnessIssue106:
+    def test_m83_to_m82_midstream_preserves_relative_e_accumulation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        parsed_lines: list[str] = []
+        orig_parse = rewriter_mod.parse_line
+
+        def spy_parse(line: str) -> rewriter_mod.ParsedLine:
+            parsed_lines.append(line)
+            return orig_parse(line)
+
+        monkeypatch.setattr(rewriter_mod, "parse_line", spy_parse)
+
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",  # Layer 0: unflagged M83 (5.0)
+            ";TYPE:Sparse infill\n",
+            "G1 X0 Y0 F3000\n",
+            "G1 X10 Y0 E5.0\n",
+            ";LAYER_CHANGE\n",  # Layer 1: flagged M83 (20.0 * 0.90 = 18.0)
+            ";TYPE:Internal solid infill\n",
+            "G1 X30 Y0 E20.0\n",
+            ";LAYER_CHANGE\n",  # Layer 2: unflagged M83 (10.0), then switches to M82
+            ";TYPE:Sparse infill\n",
+            "G1 X35 Y0 E4.0\n",
+            "G1 X40 Y0 E6.0\n",
+            "M82\n",
+            ";LAYER_CHANGE\n",  # Layer 3: flagged M82 (in_e=35 -> 55, delta=20*0.9=18 -> out_e=51)
+            ";TYPE:Internal solid infill\n",
+            "G1 X50 Y0 E55.0\n",
+            ";TYPE:Outer wall\n",
+            "G1 X60 Y0 E60.0\n",
+        ]
+
+        # Direct rewrite_stream with empty layer_stats must still track M83 E accumulation
+        counters_empty = RewriteCounters()
+        out_empty = list(
+            rewrite_stream(lines, [], {1: 0.90, 3: 0.90}, cfg, __version__, counters=counters_empty)
+        )
+        assert "G1 X30 Y0 E18.00000\n" in out_empty
+        assert "G1 X50 Y0 E51.00000\n" in out_empty
+        assert "G1 X50 Y0 E49.50000\n" not in out_empty
+        assert "G92 E55.00000\n" in out_empty
+        assert counters_empty.moves_flow_scaled == 2
+        assert counters_empty.g92_resyncs_emitted == 1
+        # Canonical interior M83 moves still skipped parse_line
+        assert "G1 X0 Y0 F3000\n" not in parsed_lines
+        assert "G1 X35 Y0 E4.0\n" not in parsed_lines
+
+        # With analyzed layer_stats, output matches identically
+        out_analyzed, orig_stats, flagged, counters_analyzed = _run_pipeline_in_memory(lines, cfg)
+        assert flagged == pytest.approx({1: 0.90, 3: 0.90})
+        assert [s.uses_absolute_e for s in orig_stats] == [False, False, True, True]
+        assert out_analyzed == out_empty
+        assert counters_analyzed == counters_empty
+
+    def test_m83_non_target_and_wipe_on_flagged_layer_before_m82(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "M83\n",
+            ";LAYER_CHANGE\n",  # Layer 0: flagged M83
+            ";TYPE:Outer wall\n",
+            "G1 X10 Y0 E3.0\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X20 Y0 E10.0\n",  # in_e=13.0, out_e=12.0
+            ";WIPE_START\n",
+            "G1 X22 Y0 E1.0\n",  # in_e=14.0, out_e=13.0
+            ";WIPE_END\n",
+            ";TYPE:Top surface\n",
+            "G1 X30 Y0 E6.0\n",  # non-target M83 -> in_e=20.0, out_e=19.0
+            "M82\n",
+            ";LAYER_CHANGE\n",  # Layer 1: flagged M82 (in_e=20 -> 30, delta=10*0.9=9 -> out_e=28)
+            ";TYPE:Internal solid infill\n",
+            "G1 X40 Y0 E30.0\n",
+        ]
+        out = list(rewrite_stream(lines, [], {0: 0.90, 1: 0.90}, cfg, "1.0.0"))
+        assert "G1 X20 Y0 E9.00000\n" in out
+        assert "G1 X40 Y0 E28.00000\n" in out
+
+    def test_duplicate_e_token_on_slow_path_uses_last_and_strips_earlier(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X10 Y10 E5.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G01 X20 Y10 E10.0 E25.0 F3000\n",
+        ]
+        out, orig_stats, _, counters = _run_pipeline_in_memory(lines, cfg)
+        assert orig_stats[1].solid_infill_e == pytest.approx(20.0)
+        assert counters.moves_flow_scaled == 1
+        assert counters.g92_resyncs_emitted == 1
+        assert "G01 X20 Y10 E23.00000 F3000\n" in out
+        assert not any(ln.startswith("G01") and ("E10.0" in ln or "E25.0" in ln) for ln in out)
+        assert out[-1] == "G92 E25.00000\n"
+
+        re_stats, skip_reason = analyze_stream(out, cfg)
+        assert skip_reason is None
+        assert re_stats[1].solid_infill_e == pytest.approx(18.0, abs=1e-4)
+
+    def test_m82_local_g92_flushes_resync_at_eof_and_without_trailing_newline(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines_nl = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E25.0 F3000\n",
+        ]
+        counters_nl = RewriteCounters()
+        out_nl = list(rewrite_stream(lines_nl, [], {0: 0.90}, cfg, "1.0.0", counters=counters_nl))
+        assert out_nl[-2:] == ["G1 X20 Y10 E22.50000 F3000\n", "G92 E25.00000\n"]
+        assert counters_nl.g92_resyncs_emitted == 1
+
+        # Without trailing newline on the final line
+        lines_no_nl = [*lines_nl[:-1], "G1 X20 Y10 E25.0 F3000"]
+        counters_no_nl = RewriteCounters()
+        out_no_nl = list(
+            rewrite_stream(lines_no_nl, [], {0: 0.90}, cfg, "1.0.0", counters=counters_no_nl)
+        )
+        assert out_no_nl[-3:] == ["G1 X20 Y10 E22.50000 F3000", "\n", "G92 E25.00000\n"]
+        assert counters_no_nl.g92_resyncs_emitted == 1
+
+    def test_m82_local_g92_flushes_resync_at_eof_after_unclosed_wipe(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "M82\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 F3000\n",
+            "G1 X20 Y10 E20.0\n",  # out_e = 18.0, in_e = 20.0 -> offset = -2.0
+            ";WIPE_START\n",
+            "G1 X21 Y10 E19.5\n",  # wipe shifted to E17.50000, in_e lazily 19.5
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0", counters=counters))
+        assert counters.g92_resyncs_emitted == 1
+        assert out[-2:] == ["G1 X21 Y10 E17.50000\n", "G92 E19.50000\n"]
+
+    @pytest.mark.parametrize(
+        "bad_line",
+        [
+            "G1 X10 Ybad Ecorrupt\n",
+            "G1 Xbad E1.0\n",
+            "G1 X10 Ynan\n",
+            "G1 X10 Yinf F3000\n",
+            "G1 X10 Y10 E1.0*abc\n",
+            "G1 X10 Y10 E1.0*42 F3000\n",
+            "G0 Xbad Y10\n",
+            "  G1 Xbad Y10\n",
+            "G1\tX10\tYnan\n",
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("mode", "has_offset"),
+        [
+            ("M82", False),
+            ("M82", True),
+            ("M83", False),
+        ],
+    )
+    def test_fast_path_malformed_tokens_raise_value_error(
+        self, bad_line: str, mode: str, has_offset: bool
+    ) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        # Unflagged layer fast path (layer 0 before flagged layer 1 when has_offset=False;
+        # layer 1 after flagged layer 0 when has_offset=True)
+        if has_offset:
+            unflagged_lines = [
+                f"{mode}\n",
+                "G92 E0\n",
+                ";LAYER_CHANGE\n",
+                ";TYPE:Internal solid infill\n",
+                "G1 X0 Y0 F3000\n",
+                "G1 X10 Y0 E10.0\n",
+                ";LAYER_CHANGE\n",
+                ";TYPE:Outer wall\n",
+                bad_line,
+            ]
+            flagged = {0: 0.90}
+        else:
+            unflagged_lines = [
+                f"{mode}\n",
+                "G92 E0\n",
+                ";LAYER_CHANGE\n",
+                ";TYPE:Outer wall\n",
+                bad_line,
+                ";LAYER_CHANGE\n",
+                ";TYPE:Internal solid infill\n",
+                "G1 X0 Y0 F3000\n",
+                "G1 X10 Y0 E10.0\n",
+            ]
+            flagged = {1: 0.90}
+        with pytest.raises(ValueError):
+            list(rewrite_stream(unflagged_lines, [], flagged, cfg, "1.0.0"))
+
+        # Flagged non-target fast path
+        flagged_non_target_lines = [
+            f"{mode}\n",
+            "G92 E0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X0 Y0 F3000\n",
+            "G1 X10 Y0 E10.0\n",
+            ";TYPE:Outer wall\n",
+            bad_line,
+        ]
+        with pytest.raises(ValueError):
+            list(rewrite_stream(flagged_non_target_lines, [], {0: 0.90}, cfg, "1.0.0"))
+
+    def test_shift_e_token_fast_rejects_malformed_non_e_tokens(self) -> None:
+        from hullguard.rewriter import _shift_e_token_fast
+
+        assert _shift_e_token_fast("G1 Xbad E1.0\n", "G1 Xbad E1.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1 X10 Ynan E1.0\n", "G1 X10 Ynan E1.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1 Xbad E1.0*42\n", "G1 Xbad E1.0*42\n", -1.0) is None
+
+    def test_m83_to_m82_local_g92_hoisted_unflagged_resync_matches_slow_path(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "; HEADER_BLOCK_END\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            "M82\n",
+            "G1 X20 Y10 E40.0\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Sparse infill\n",
+            "G1 X30 Y10 E45.0\n",
+        ]
+        slow_lines = [ln.replace("G1 ", "G01 ", 1) if ln.startswith("G1 ") else ln for ln in lines]
+
+        fast_counters = RewriteCounters()
+        fast_out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0", counters=fast_counters))
+        slow_counters = RewriteCounters()
+        slow_out = list(
+            rewrite_stream(slow_lines, [], {0: 0.90}, cfg, "1.0.0", counters=slow_counters)
+        )
+
+        assert fast_counters == slow_counters
+        assert fast_counters.g92_resyncs_emitted == 1
+        assert "G1 X20 Y10 E38.00000\n" in fast_out
+        layer2_lc = fast_out.index(";LAYER_CHANGE\n", fast_out.index("M82\n"))
+        assert fast_out[layer2_lc - 1] == "G92 E40.00000\n"
+        assert "G1 X30 Y10 E45.0\n" in fast_out
+        assert [ln.replace("G01 ", "G1 ", 1) for ln in slow_out] == fast_out
+
+    def test_m83_to_m82_local_g92_flagged_nontarget_eof_resync_matches_slow_path(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "; HEADER_BLOCK_END\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E20.0\n",
+            ";TYPE:Wall\n",
+            "M82\n",
+            "G1 X20 Y10 E40.0\n",
+        ]
+        slow_lines = [ln.replace("G1 ", "G01 ", 1) if ln.startswith("G1 ") else ln for ln in lines]
+
+        fast_counters = RewriteCounters()
+        fast_out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0", counters=fast_counters))
+        slow_counters = RewriteCounters()
+        slow_out = list(
+            rewrite_stream(slow_lines, [], {0: 0.90}, cfg, "1.0.0", counters=slow_counters)
+        )
+
+        assert fast_counters == slow_counters
+        assert fast_counters.g92_resyncs_emitted == 1
+        assert fast_out[-2:] == ["G1 X20 Y10 E38.00000\n", "G92 E40.00000\n"]
+        assert [ln.replace("G01 ", "G1 ", 1) for ln in slow_out] == fast_out
+
+    def test_m83_to_m82_local_g92_multimove_and_switch_back_matches_slow_path(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "; HEADER_BLOCK_END\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            "M82\n",
+            "G1 X20 Y10 E40.0\n",
+            "G1 X25 Y10 E42.0\n",
+            ";TYPE:Outer wall\n",
+            "G1 X30 Y10 E45.0\n",
+            "G1 X35 Y10 E48.0\n",
+            ";LAYER_CHANGE\n",
+            "M82\n",
+            ";TYPE:Internal solid infill\n",
+            ";LAYER_CHANGE\n",
+            "M83\n",
+            "G1 X40 Y10 E5.0\n",
+        ]
+        # Also test M83 -> M82 -> M83 without an intervening ;LAYER_CHANGE
+        lines_switch_back = [
+            "; HEADER_BLOCK_END\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            "M82\n",
+            "G1 X20 Y10 E40.0\n",
+            "G1 X25 Y10 E42.0\n",
+            "M83\n",
+            "G1 X30 Y10 E5.0\n",
+            "M82\n",
+            "G1 X40 Y10 E50.0\n",
+        ]
+        for case in (lines, lines_switch_back):
+            slow_case = [
+                ln.replace("G1 ", "G01 ", 1) if ln.startswith("G1 ") else ln for ln in case
+            ]
+            fast_counters = RewriteCounters()
+            fast_out = list(
+                rewrite_stream(case, [], {0: 0.90}, cfg, "1.0.0", counters=fast_counters)
+            )
+            slow_counters = RewriteCounters()
+            slow_out = list(
+                rewrite_stream(slow_case, [], {0: 0.90}, cfg, "1.0.0", counters=slow_counters)
+            )
+            assert fast_counters == slow_counters
+            assert fast_counters.g92_resyncs_emitted == 1
+            assert [ln.replace("G01 ", "G1 ", 1) for ln in slow_out] == fast_out
+
+    def test_scan_and_shift_fast_motion_edge_cases(self) -> None:
+        from hullguard.rewriter import _shift_e_token_fast, _validate_fast_motion_params
+
+        # Non-opcode, invalid opcode suffix, and empty/malformed tokens
+        assert _validate_fast_motion_params(" Efoo\t\n") == (False, None)
+        assert _validate_fast_motion_params("G10 X1\n") == (False, None)
+        assert _validate_fast_motion_params("G1 X\n") == (False, None)
+        assert _validate_fast_motion_params("G1 123\n") == (False, None)
+        assert _validate_fast_motion_params("G1 X10*1*2\n") == (False, None)
+        assert _validate_fast_motion_params("G1 X10*ab\n") == (False, None)
+        assert _validate_fast_motion_params("G1 X10 *42\n") == (True, None)
+        assert _validate_fast_motion_params("G1\tX10\tE1.0\n", need_e=True) == (True, 1.0)
+        assert _validate_fast_motion_params("G1\tX10\tE1.0\tE2.0\n", need_e=True) == (False, None)
+        assert _validate_fast_motion_params("G1\tX10\t\tE1.0\n", need_e=True) == (True, 1.0)
+        assert _validate_fast_motion_params("G1 X10 E5.0\r", need_e=True) == (False, None)
+        assert _validate_fast_motion_params("G1\tX10\tE5.0\v", need_e=True) == (False, None)
+        assert _validate_fast_motion_params("G1\tX10\tE5.0\n", need_e=True) == (True, 5.0)
+
+        # Direct _shift_e_token_fast checks for non-alpha, missing E, and tab/checksum -0.0
+        assert _shift_e_token_fast("G1 123 E1.0\n", "G1 123 E1.0\n", -1.0) is None
+        assert _shift_e_token_fast("G1\tX10\n", "G1\tX10\n", -1.0) is None
+        assert (
+            _shift_e_token_fast("G1\tX55\tY10\tE1.0\n", "G1\tX55\tY10\tE1.0\n", -1.0 - 1e-11)
+            == "G1\tX55\tY10\tE0.00000\n"
+        )
+        assert (
+            _shift_e_token_fast("G1 X55 Y10 E1.0*42\n", "G1 X55 Y10 E1.0*42\n", -1.0 - 1e-11)
+            == "G1 X55 Y10 E0.00000*42\n"
+        )
+
+    @pytest.mark.parametrize(
+        "weird_line",
+        [
+            "G1 X10\vE5.0\t\n",
+            "G1\tX10\vE1.0 E2.0\n",
+            "G1 X10 E5.0\r; c\n",
+            "G1 X10 E5.0\v*42\n",
+            "\v\vG1 X10 E5.0\n",
+        ],
+    )
+    def test_fast_path_whitespace_discrepancies_match_slow_path(self, weird_line: str) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        lines = [
+            "; HEADER_BLOCK_END\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            "M82\n",
+            weird_line,
+        ]
+        slow_lines = [ln.replace("G1 ", "G01 ", 1) if "G1 " in ln else ln for ln in lines]
+
+        fast_out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0"))
+        slow_out = list(rewrite_stream(slow_lines, [], {0: 0.90}, cfg, "1.0.0"))
+        assert [ln.replace("G01 ", "G1 ", 1) for ln in slow_out] == fast_out
+
+    def test_thumbnail_empty_line_and_indented_unflagged_local_g92_resync(self) -> None:
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+        lines = [
+            "; HEADER_BLOCK_END\n",
+            "; THUMBNAIL_BLOCK_START\n",
+            "",
+            "; THUMBNAIL_BLOCK_END\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10 Y10 E20.0\n",
+            ";LAYER_CHANGE\n",
+            "M82\n",
+            "  G1 X20 Y10 E40.0\n",
+        ]
+        counters = RewriteCounters()
+        out = list(rewrite_stream(lines, [], {0: 0.90}, cfg, "1.0.0", counters=counters))
+        assert "" in out
+        assert "  G1 X20 Y10 E38.00000\n" in out
+        assert out[-1] == "G92 E40.00000\n"
+        assert counters.g92_resyncs_emitted == 1

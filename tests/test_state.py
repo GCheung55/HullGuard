@@ -16,7 +16,6 @@ from hullguard.state import (
     MOTION_COMMANDS,
     GCodeStateMachine,
     MotionStep,
-    apply_motion_xy,
 )
 
 
@@ -35,7 +34,7 @@ def test_parser_is_stateless_and_exports_float_pattern() -> None:
             for alias in node.names:
                 imported_names.add(alias.name)
     assert "RewriteState" not in imported_names
-    assert FLOAT_PATTERN == r"[+-]?(?:\d+\.?\d*|\.\d+)"
+    assert FLOAT_PATTERN == r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
     assert "GCodeStateMachine" not in hullguard.__all__
     assert "MotionStep" not in hullguard.__all__
 
@@ -145,21 +144,22 @@ class TestCommentDirectivesAndLayerReset:
 
 class TestMotionEvaluation:
     def test_absolute_and_relative_xyz_motion_displacement(self) -> None:
-        state = RewriteState()
+        machine = GCodeStateMachine(track_output_e=False)
+        machine.apply_modal_or_reset("M83", {})
         # First move from unknown XY counts as displacement
-        assert apply_motion_xy(state, {"X": 10.0, "Y": 20.0}) is True
-        assert state.cur_x == 10.0
-        assert state.cur_y == 20.0
+        assert machine.apply_motion("G1", {"X": 10.0, "Y": 20.0, "E": 0.5}).is_extruding_xy is True
+        assert machine.state.cur_x == 10.0
+        assert machine.state.cur_y == 20.0
 
         # Same absolute coordinates -> no displacement
-        assert apply_motion_xy(state, {"X": 10.0, "Y": 20.0}) is False
+        assert machine.apply_motion("G1", {"X": 10.0, "Y": 20.0, "E": 0.5}).is_extruding_xy is False
 
         # Switch to relative XYZ
-        state.xyz_relative = True
-        assert apply_motion_xy(state, {"X": 0.0, "Y": 0.0}) is False
-        assert apply_motion_xy(state, {"X": 2.5}) is True
-        assert state.cur_x == pytest.approx(12.5)
-        assert state.cur_y == pytest.approx(20.0)
+        machine.apply_modal_or_reset("G91", {})
+        assert machine.apply_motion("G1", {"X": 0.0, "Y": 0.0, "E": 0.5}).is_extruding_xy is False
+        assert machine.apply_motion("G1", {"X": 2.5, "E": 0.5}).is_extruding_xy is True
+        assert machine.state.cur_x == pytest.approx(12.5)
+        assert machine.state.cur_y == pytest.approx(20.0)
 
     def test_g0_g1_absolute_and_relative_extrusion(self) -> None:
         machine = GCodeStateMachine(track_output_e=False)
@@ -171,8 +171,6 @@ class TestMotionEvaluation:
             has_e=True,
             e_val=1.0,
             delta_e=1.0,
-            has_xy_disp=True,
-            is_arc=False,
             is_extruding_xy=False,
         )
         assert machine.state.in_e == pytest.approx(1.0)
@@ -199,22 +197,35 @@ class TestMotionEvaluation:
         machine = GCodeStateMachine(track_output_e=False)
         machine.apply_modal_or_reset("M83", {})
         machine.apply_motion("G0", {"X": 10.0, "Y": 10.0})
+        assert machine.state.cur_x == 10.0
+        assert machine.state.cur_y == 10.0
 
-        # Full-circle arc returns to same XY (has_xy_disp=False) but has I/J -> is_arc=True
+        # Full-circle arc returns to same XY (zero XY disp) but has I/J -> extruding XY
         step_ij = machine.apply_motion("G2", {"X": 10.0, "Y": 10.0, "I": 2.0, "J": 0.0, "E": 0.5})
-        assert step_ij.has_xy_disp is False
-        assert step_ij.is_arc is True
+        assert step_ij.has_e is True
+        assert step_ij.e_val == pytest.approx(0.5)
+        assert step_ij.delta_e == pytest.approx(0.5)
         assert step_ij.is_extruding_xy is True
+        assert machine.state.cur_x == 10.0
+        assert machine.state.cur_y == 10.0
 
         # Arc specified with R parameter
         step_r = machine.apply_motion("G3", {"X": 10.0, "Y": 10.0, "R": 2.0, "E": 0.5})
-        assert step_r.is_arc is True
+        assert step_r.has_e is True
+        assert step_r.e_val == pytest.approx(0.5)
+        assert step_r.delta_e == pytest.approx(0.5)
         assert step_r.is_extruding_xy is True
+        assert machine.state.cur_x == 10.0
+        assert machine.state.cur_y == 10.0
 
-        # G2 without I/J/R and no XY displacement -> not an arc and not extruding XY
+        # G2 without I/J/R and no XY displacement -> not extruding XY
         step_no_arc = machine.apply_motion("G2", {"X": 10.0, "Y": 10.0, "E": 0.5})
-        assert step_no_arc.is_arc is False
+        assert step_no_arc.has_e is True
+        assert step_no_arc.e_val == pytest.approx(0.5)
+        assert step_no_arc.delta_e == pytest.approx(0.5)
         assert step_no_arc.is_extruding_xy is False
+        assert machine.state.cur_x == 10.0
+        assert machine.state.cur_y == 10.0
 
     def test_pre_layer_moves_sync_out_e_only_when_tracking_output_e(self) -> None:
         # Pass 2 (track_output_e=True) in absolute mode
@@ -243,3 +254,60 @@ class TestMotionEvaluation:
         m_pass1.apply_motion("G1", {"X": 5.0, "E": 4.0}, pre_layer=True)
         assert m_pass1.state.in_e == pytest.approx(4.0)
         assert m_pass1.state.out_e == pytest.approx(0.0)
+
+    def test_motion_step_namedtuple_contract_and_immutability(self) -> None:
+        assert MotionStep._fields == (
+            "has_e",
+            "e_val",
+            "delta_e",
+            "is_extruding_xy",
+        )
+        machine = GCodeStateMachine(track_output_e=False)
+        step = machine.apply_motion("G1", {"X": 1.0, "Y": 2.0, "E": 0.5})
+        assert isinstance(step, MotionStep)
+        assert isinstance(step, tuple)
+        expected = MotionStep(
+            has_e=True,
+            e_val=0.5,
+            delta_e=0.5,
+            is_extruding_xy=True,
+        )
+        assert step == expected
+        with pytest.raises(AttributeError):
+            step.has_e = False  # type: ignore[misc]
+
+    def test_apply_motion_inlined_relative_and_partial_xy_updates(self) -> None:
+        # Relative XYZ starting from unknown cur_x/cur_y
+        machine = GCodeStateMachine(track_output_e=False)
+        machine.apply_modal_or_reset("G91", {})
+        step_x = machine.apply_motion("G1", {"X": 2.0, "E": 0.5})
+        assert step_x.is_extruding_xy is True
+        assert machine.state.cur_x == pytest.approx(2.0)
+        assert machine.state.cur_y is None
+
+        step_y = machine.apply_motion("G1", {"Y": -1.5, "E": 0.25})
+        assert step_y.is_extruding_xy is True
+        assert machine.state.cur_y == pytest.approx(-1.5)
+
+        step_zero = machine.apply_motion("G1", {"X": 0.0, "Y": 0.0, "E": 0.1})
+        assert step_zero.is_extruding_xy is False
+
+        step_no_xy = machine.apply_motion("G1", {"E": 0.1})
+        assert step_no_xy.is_extruding_xy is False
+
+        # Empty and partial Y-only updates from unknown coordinates
+        partial = GCodeStateMachine(track_output_e=False)
+        partial.apply_modal_or_reset("M83", {})
+        step_empty = partial.apply_motion("G0", {})
+        assert step_empty.has_e is False
+        assert step_empty.is_extruding_xy is False
+        assert partial.state.cur_x is None
+        assert partial.state.cur_y is None
+        assert partial.apply_motion("G1", {"E": 0.1}).is_extruding_xy is False
+        assert partial.apply_motion("G1", {"Y": 5.0, "E": 0.1}).is_extruding_xy is True
+        assert partial.state.cur_x is None
+        assert partial.state.cur_y == pytest.approx(5.0)
+        partial.apply_modal_or_reset("G91", {})
+        assert partial.apply_motion("G1", {"Y": 1.0, "E": 0.1}).is_extruding_xy is True
+        assert partial.state.cur_x is None
+        assert partial.state.cur_y == pytest.approx(6.0)

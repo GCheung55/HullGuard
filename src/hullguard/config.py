@@ -143,6 +143,12 @@ class HullGuardConfig:
                 f"overlapping entries: {sorted(overlap)}"
             )
 
+    def attenuates_internal_bridge(self) -> bool:
+        """Return True when transition internal bridges are enabled and not excluded."""
+        return self.attenuate_transition_bridges and (
+            "internal bridge" not in {t.casefold() for t in self.excluded_surface_types}
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize configuration to a JSON-compatible dictionary."""
         result: dict[str, Any] = {}

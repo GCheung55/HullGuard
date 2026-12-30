@@ -48,12 +48,18 @@ def _atomic_write_file(
     encoding: str | None = None,
     newline: str | None = None,
 ) -> Iterator[IO[Any]]:
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst_real = dst.resolve() if dst.is_symlink() else dst
+    try:
+        existing_mode: int | None = os.stat(dst_real).st_mode & 0o777
+    except FileNotFoundError:
+        existing_mode = None
+
+    dst_real.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
     replaced = False
     try:
         with tempfile.NamedTemporaryFile(
-            dir=dst.parent,
+            dir=dst_real.parent,
             prefix=".hullguard_",
             suffix=".tmp",
             delete=False,
@@ -62,8 +68,14 @@ def _atomic_write_file(
             newline=newline,
         ) as tmp_fh:
             tmp_path = Path(tmp_fh.name)
-            yield tmp_fh
-        os.replace(tmp_path, dst)
+            yield tmp_fh.file
+        if existing_mode is not None:
+            os.chmod(tmp_path, existing_mode)
+        else:
+            cur_umask = os.umask(0o022)
+            os.umask(cur_umask)
+            os.chmod(tmp_path, 0o666 & ~cur_umask)
+        os.replace(tmp_path, dst_real)
         replaced = True
     finally:
         if not replaced and tmp_path is not None:
@@ -121,16 +133,17 @@ def process_gcode_file(
         _atomic_write_file(dst_path, mode="w", encoding="utf-8", newline="") as tmp_fh,
         src_path.open("r", encoding="utf-8-sig", newline="") as src_fh,
     ):
-        for out_line in rewrite_stream(
-            src_fh,
-            stats,
-            effective_mults,
-            cfg,
-            version=__version__,
-            line_ending=line_ending,
-            counters=counters,
-        ):
-            tmp_fh.write(out_line)
+        tmp_fh.writelines(
+            rewrite_stream(
+                src_fh,
+                stats,
+                effective_mults,
+                cfg,
+                version=__version__,
+                line_ending=line_ending,
+                counters=counters,
+            )
+        )
 
     return PipelineResult(
         status=PipelineStatus.APPLIED,

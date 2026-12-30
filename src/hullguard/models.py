@@ -33,6 +33,7 @@ class LayerStats:
     bridge_e: float
     internal_bridge_e: float = 0.0
     top_surface_e: float = 0.0
+    uses_absolute_e: bool = True
 
 
 @dataclass

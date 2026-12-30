@@ -8,12 +8,13 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
-FLOAT_PATTERN = r"[+-]?(?:\d+\.?\d*|\.\d+)"
+FLOAT_PATTERN = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
 
+_LAYER_CHANGE_PREFIXES = ("LAYER_CHANGE", "CHANGE_LAYER")
 _LAYER_CHANGE_RE = re.compile(r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER)\b")
-_Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
-_LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({FLOAT_PATTERN})")
-_FEATURE_TYPE_RE = re.compile(r"^;\s*(?:TYPE|FEATURE)\s*:\s*(.+?)\s*$")
+_Z_HEIGHT_RE = re.compile(rf"^;\s*(?:Z|Z_HEIGHT)\s*:\s*({FLOAT_PATTERN})(?:$|\s|;)")
+_LAYER_HEIGHT_RE = re.compile(rf"^;\s*(?:HEIGHT|LAYER_HEIGHT)\s*:\s*({FLOAT_PATTERN})(?:$|\s|;)")
+_FEATURE_TYPE_RE = re.compile(r"^;\s*(?:TYPE|FEATURE)\s*:(.*)$")
 _WIPE_START_RE = re.compile(r"^;\s*WIPE_START\b")
 _WIPE_END_RE = re.compile(r"^;\s*WIPE_END\b")
 _BOUNDARY_RESET_RE = re.compile(r"^;\s*(?:CP TOOLCHANGE START|EXECUTABLE_BLOCK_END)\b")
@@ -51,7 +52,7 @@ _CANONICAL_OPCODES: frozenset[str] = frozenset(
         "T1",
     }
 )
-_DIRECTIVE_FIRST_CHARS: frozenset[str] = frozenset("TFWLCZHEt")
+_DIRECTIVE_FIRST_CHARS: frozenset[str] = frozenset("TFWLCZHE")
 _EMPTY_PARAMS: Mapping[str, float] = MappingProxyType({})
 
 
@@ -71,8 +72,6 @@ class ParsedLine(NamedTuple):
     is_wipe_start: bool = False
     is_wipe_end: bool = False
     is_boundary_reset: bool = False
-    is_thumbnail_start: bool = False
-    is_thumbnail_end: bool = False
     is_header_block_end: bool = False
     is_sentinel: bool = False
 
@@ -101,6 +100,23 @@ def is_thumbnail_end_line(line: str) -> bool:
         return False
     stripped = line.lstrip()
     return stripped.startswith(";") and bool(_THUMBNAIL_END_RE.match(stripped))
+
+
+def is_layer_change_line(line: str) -> bool:
+    """Fast check for layer-change comment without full tokenization."""
+    if not line:
+        return False
+    first = line[0]
+    if first == ";":
+        stripped = line
+    else:
+        if not first.isspace():
+            return False
+        stripped = line.lstrip()
+        if not stripped.startswith(";"):
+            return False
+    body = stripped[1:].lstrip()
+    return body.startswith(_LAYER_CHANGE_PREFIXES) and bool(_LAYER_CHANGE_RE.match(stripped))
 
 
 def _normalize_opcode(token: str) -> str | None:
@@ -151,13 +167,15 @@ def parse_line(line: str) -> ParsedLine:
             if body_comment.startswith(("TYPE", "FEATURE")):
                 ft_match = _FEATURE_TYPE_RE.match(comment)
                 if ft_match:
-                    return ParsedLine(line, code, comment, newline, feature_type=ft_match.group(1))
+                    feature_type = ft_match.group(1).strip()
+                    if feature_type:
+                        return ParsedLine(line, code, comment, newline, feature_type=feature_type)
             elif body_comment.startswith("WIPE_"):
                 if body_comment.startswith("WIPE_START") and _WIPE_START_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_wipe_start=True)
                 if body_comment.startswith("WIPE_END") and _WIPE_END_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_wipe_end=True)
-            elif body_comment.startswith(("LAYER_CHANGE", "CHANGE_LAYER")):
+            elif body_comment.startswith(_LAYER_CHANGE_PREFIXES):
                 if _LAYER_CHANGE_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_layer_change=True)
             elif body_comment[0] == "Z":
@@ -175,12 +193,6 @@ def parse_line(line: str) -> ParsedLine:
             elif body_comment.startswith(("CP TOOLCHANGE START", "EXECUTABLE_BLOCK_END")):
                 if _BOUNDARY_RESET_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_boundary_reset=True)
-            elif body_comment.startswith(("THUMBNAIL_BLOCK_START", "thumbnail begin")):
-                if _THUMBNAIL_START_RE.match(comment):
-                    return ParsedLine(line, code, comment, newline, is_thumbnail_start=True)
-            elif body_comment.startswith(("THUMBNAIL_BLOCK_END", "thumbnail end")):
-                if _THUMBNAIL_END_RE.match(comment):
-                    return ParsedLine(line, code, comment, newline, is_thumbnail_end=True)
             elif body_comment.startswith("HEADER_BLOCK_END"):
                 if _HEADER_BLOCK_END_RE.match(comment):
                     return ParsedLine(line, code, comment, newline, is_header_block_end=True)

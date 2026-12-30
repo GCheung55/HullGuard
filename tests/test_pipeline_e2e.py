@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import tracemalloc
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from hullguard import HullGuardConfig, PipelineStatus, __version__, process_gcode_file
 from hullguard.cli import main as cli_main
-from tests._helpers import FIXTURES_DIR
+from tests._helpers import FIXTURES_DIR, count_path_opens, make_skip_path_fixtures
 
 
 class TestProcessGcodeFileE2E:
@@ -172,6 +177,114 @@ class TestProcessGcodeFileE2E:
         raw = crlf_file.read_bytes()
         assert b"\r\n" in raw
         assert b"\n" not in raw.replace(b"\r\n", b"")
+
+    def test_pass2_writes_via_underlying_file_writelines(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = tmp_path / "benchy_klipper.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+
+        counts = {
+            "wrapper_write": 0,
+            "wrapper_writelines": 0,
+            "file_write": 0,
+            "file_writelines": 0,
+        }
+        orig_ntf = tempfile.NamedTemporaryFile
+
+        class _SpyUnderlyingFile:
+            def __init__(self, real_file: Any) -> None:
+                self._real_file = real_file
+
+            def write(self, data: str) -> int:
+                counts["file_write"] += 1
+                return int(self._real_file.write(data))
+
+            def writelines(self, lines: Iterable[str]) -> None:
+                counts["file_writelines"] += 1
+                self._real_file.writelines(lines)
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._real_file, name)
+
+        class _SpyNamedTemporaryFile:
+            def __init__(self, real_ntf: Any) -> None:
+                self._real_ntf = real_ntf
+                self.name = real_ntf.name
+                self.file = _SpyUnderlyingFile(real_ntf.file)
+
+            def write(self, data: str) -> int:
+                counts["wrapper_write"] += 1
+                return int(self._real_ntf.write(data))
+
+            def writelines(self, lines: Iterable[str]) -> None:
+                counts["wrapper_writelines"] += 1
+                self._real_ntf.writelines(lines)
+
+            def __enter__(self) -> _SpyNamedTemporaryFile:
+                self._real_ntf.__enter__()
+                return self
+
+            def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+                return self._real_ntf.__exit__(exc_type, exc, tb)
+
+        def _spy_ntf(*args: Any, **kwargs: Any) -> _SpyNamedTemporaryFile:
+            return _SpyNamedTemporaryFile(orig_ntf(*args, **kwargs))
+
+        monkeypatch.setattr(tempfile, "NamedTemporaryFile", _spy_ntf)
+
+        res = process_gcode_file(target, HullGuardConfig())
+        assert res.status is PipelineStatus.APPLIED
+        assert res.layers_flagged == (4, 5)
+        assert res.moves_flow_scaled == 4
+        assert counts == {
+            "wrapper_write": 0,
+            "wrapper_writelines": 0,
+            "file_write": 0,
+            "file_writelines": 1,
+        }
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits only apply on POSIX")
+    @pytest.mark.parametrize("file_mode", [0o644, 0o640])
+    def test_preserves_posix_permissions_and_applies_umask_on_new_out(
+        self, tmp_path: Path, file_mode: int
+    ) -> None:
+        in_place = tmp_path / "inplace.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", in_place)
+        os.chmod(in_place, file_mode)
+
+        res = process_gcode_file(in_place, HullGuardConfig())
+        assert res.status is PipelineStatus.APPLIED
+        assert stat.S_IMODE(in_place.stat().st_mode) == file_mode
+
+        new_out = tmp_path / "new_out.gcode"
+        cur_umask = os.umask(0o022)
+        os.umask(cur_umask)
+        res_out = process_gcode_file(in_place, HullGuardConfig(), output_path=new_out)
+        assert res_out.status is PipelineStatus.SKIPPED
+        assert stat.S_IMODE(new_out.stat().st_mode) == (0o666 & ~cur_umask)
+
+    def test_in_place_rewrite_preserves_symlink_and_updates_target(self, tmp_path: Path) -> None:
+        real_dir = tmp_path / "real"
+        real_dir.mkdir()
+        target = real_dir / "target.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+        if os.name == "posix":
+            os.chmod(target, 0o644)
+
+        link = tmp_path / "link.gcode"
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("Symlink creation unsupported in this environment")
+
+        res = process_gcode_file(link, HullGuardConfig())
+        assert res.status is PipelineStatus.APPLIED
+        assert link.is_symlink()
+        assert link.resolve() == target.resolve()
+        assert "; HULLGUARD_APPLIED" in target.read_text(encoding="utf-8")
+        if os.name == "posix":
+            assert stat.S_IMODE(target.stat().st_mode) == 0o644
 
 
 class TestCli:
@@ -335,7 +448,34 @@ class TestCli:
         assert "enable_flow_attenuation=false -> enabled=false" in captured_skip.err
         assert out_skipped.read_bytes() == (FIXTURES_DIR / "benchy_klipper.gcode").read_bytes()
 
-        # 3. Unrecognized key fails closed with exit code 1
+        # 3. Legacy enabled=false + enable_flow_attenuation=false omits redundant fold suffix
+        out_already_off = tmp_path / "legacy_already_off.gcode"
+        legacy_already_off_cfg = tmp_path / "legacy_already_off_cfg.json"
+        legacy_already_off_cfg.write_text(
+            json.dumps({"enabled": False, "enable_flow_attenuation": False}),
+            encoding="utf-8",
+        )
+        rc_already_off = cli_main(
+            [
+                "--in",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--out",
+                str(out_already_off),
+                "--config",
+                str(legacy_already_off_cfg),
+            ]
+        )
+        assert rc_already_off == 0
+        captured_already_off = capsys.readouterr()
+        assert "skipped" in captured_already_off.out
+        assert (
+            "ignored deprecated config key(s): enable_flow_attenuation" in captured_already_off.err
+        )
+        assert "folded enable_flow_attenuation=false -> enabled=false" not in (
+            captured_already_off.err
+        )
+
+        # 4. Unrecognized key fails closed with exit code 1
         unknown_cfg = tmp_path / "unknown_cfg.json"
         unknown_cfg.write_text(
             json.dumps({"enable_speed_smoothing": False, "unknown_key": 1}),
@@ -352,6 +492,30 @@ class TestCli:
             ]
         )
         assert rc_err == 1
+
+    def test_cli_recursion_error_on_nested_json_returns_exit_code_1(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        target = tmp_path / "input.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+        out = tmp_path / "unused_out.gcode"
+        cfg_file = tmp_path / "nested.json"
+        cfg_file.write_text("{}", encoding="utf-8")
+
+        def _raise_recursion(*_args: Any, **_kwargs: Any) -> Any:
+            raise RecursionError("maximum recursion depth exceeded")
+
+        monkeypatch.setattr(json, "loads", _raise_recursion)
+
+        rc = cli_main(["--in", str(target), "--out", str(out), "--config", str(cfg_file)])
+        assert rc == 1
+        captured = capsys.readouterr()
+        assert "hullguard error:" in captured.err
+        assert "Malformed or excessively nested configuration JSON" in captured.err
+        assert not out.exists()
 
 
 class TestStreamingMemory:
@@ -407,8 +571,7 @@ class TestSinglePassPreflight:
     def test_process_gcode_file_opens_input_once_on_layerless_and_skipped_files(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        layerless = tmp_path / "layerless.gcode"
-        layerless.write_text("M83\nG1 X10 Y10 E1.0\n", encoding="utf-8")
+        skip_fixtures = make_skip_path_fixtures(tmp_path)
 
         sentinel = tmp_path / "sentinel.gcode"
         sentinel.write_text(
@@ -416,41 +579,22 @@ class TestSinglePassPreflight:
             encoding="utf-8",
         )
 
-        m200 = tmp_path / "m200.gcode"
-        m200.write_text("M200 D1.75\n;LAYER_CHANGE\nG1 X10 Y10 E1.0\n", encoding="utf-8")
-
-        bgcode = tmp_path / "binary.bgcode"
-        bgcode.write_bytes(b"GCDE\x01\x00\x00\x00payload")
-
         no_transition = tmp_path / "no_transition.gcode"
         no_transition.write_text(
             "M83\n;LAYER_CHANGE\n;TYPE:Outer wall\nG1 X10 Y10 E1.0\n",
             encoding="utf-8",
         )
 
-        orig_open = Path.open
-
         for target, expected_reason in [
-            (layerless, "No layer markers found"),
+            (skip_fixtures.layerless, "No layer markers found"),
             (sentinel, "Already processed by HullGuard"),
-            (m200, "Volumetric extrusion (M200) is unsupported"),
-            (bgcode, "Binary G-code (.bgcode) is unsupported"),
+            (skip_fixtures.m200, "Volumetric extrusion (M200) is unsupported"),
+            (skip_fixtures.bgcode, "Binary G-code (.bgcode) is unsupported"),
             (no_transition, "No transition layers required"),
         ]:
-            open_count = 0
-
-            def counting_open(
-                self: Path, *args: object, _target: Path = target, **kwargs: object
-            ) -> object:
-                nonlocal open_count
-                if self == _target:
-                    open_count += 1
-                return orig_open(self, *args, **kwargs)  # type: ignore[arg-type]
-
-            monkeypatch.setattr(Path, "open", counting_open)
-            res = process_gcode_file(target, HullGuardConfig())
-            monkeypatch.setattr(Path, "open", orig_open)
+            with count_path_opens(monkeypatch, target) as opens:
+                res = process_gcode_file(target, HullGuardConfig())
 
             assert res.status is PipelineStatus.SKIPPED
             assert res.reason == expected_reason
-            assert open_count == 1, f"Expected 1 open for {target.name}, got {open_count}"
+            assert opens.count == 1, f"Expected 1 open for {target.name}, got {opens.count}"

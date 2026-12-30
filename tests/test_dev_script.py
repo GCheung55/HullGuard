@@ -6,11 +6,14 @@ import hashlib
 import os
 import subprocess
 import sys
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
-from tests._helpers import REPO_ROOT, load_script_module
+from tests._helpers import REPO_ROOT, count_path_opens, load_script_module
 
 
 def _make_python_bin(venv_dir: Path) -> Path:
@@ -18,6 +21,50 @@ def _make_python_bin(venv_dir: Path) -> Path:
     py.parent.mkdir(parents=True, exist_ok=True)
     py.write_text("", encoding="utf-8")
     return py
+
+
+def _patch_which(
+    monkeypatch: pytest.MonkeyPatch,
+    dev: ModuleType,
+    executables: Mapping[str, str] | None = None,
+) -> None:
+    mapping = dict(executables or {})
+
+    def fake_which(name: str) -> str | None:
+        return mapping.get(name)
+
+    monkeypatch.setattr(dev.shutil, "which", fake_which)
+
+
+def _patch_subprocess_run(
+    monkeypatch: pytest.MonkeyPatch,
+    dev: ModuleType,
+    *,
+    stdout: str = "",
+    stderr: str = "",
+    on_run: Callable[[list[str]], None] | None = None,
+) -> list[tuple[list[str], dict[str, str] | None]]:
+    calls: list[tuple[list[str], dict[str, str] | None]] = []
+
+    def fake_run(
+        cmd: Sequence[str],
+        *,
+        env: Mapping[str, str] | None = None,
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        cmd_list = list(cmd)
+        calls.append((cmd_list, None if env is None else dict(env)))
+        if on_run is not None:
+            on_run(cmd_list)
+        return subprocess.CompletedProcess(
+            args=cmd_list,
+            returncode=0,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    monkeypatch.setattr(dev.subprocess, "run", fake_run)
+    return calls
 
 
 def test_resolve_python_prefers_local_then_main_worktree_then_sys_executable(
@@ -30,22 +77,13 @@ def test_resolve_python_prefers_local_then_main_worktree_then_sys_executable(
     (main_root / ".git").mkdir(parents=True)
 
     # 1. Neither local nor main .venv exists -> sys.executable
-    monkeypatch.setattr(dev.shutil, "which", lambda name: None)
+    _patch_which(monkeypatch, dev)
     assert dev.resolve_python(worktree_root) == Path(sys.executable)
 
     # 2. Main worktree .venv discovered via git rev-parse --git-common-dir
     main_py = _make_python_bin(main_root / ".venv")
-    monkeypatch.setattr(dev.shutil, "which", lambda name: "/usr/bin/git" if name == "git" else None)
-
-    def fake_git_run(*args, **kwargs):
-        return subprocess.CompletedProcess(
-            args=args[0],
-            returncode=0,
-            stdout=str(main_root / ".git") + "\n",
-            stderr="",
-        )
-
-    monkeypatch.setattr(dev.subprocess, "run", fake_git_run)
+    _patch_which(monkeypatch, dev, {"git": "/usr/bin/git"})
+    _patch_subprocess_run(monkeypatch, dev, stdout=str(main_root / ".git") + "\n")
     assert dev.resolve_python(
         worktree_root
     ) == main_py.resolve().parent.parent / main_py.relative_to(main_root / ".venv")
@@ -67,21 +105,17 @@ def test_run_tests_prepends_worktree_src_to_pythonpath_for_pytest_and_smoke(
     local_py = _make_python_bin(tmp_path / ".venv")
 
     monkeypatch.setenv("PYTHONPATH", "/some/other/path")
-    calls: list[tuple[list[str], dict[str, str]]] = []
-
-    def fake_run(cmd, *, cwd=None, env=None, check=False, **kwargs):
-        calls.append((list(cmd), dict(env or {})))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
-
-    monkeypatch.setattr(dev.subprocess, "run", fake_run)
+    calls = _patch_subprocess_run(monkeypatch, dev)
     dev.run_tests(repo_root=tmp_path)
 
     assert len(calls) == 2
     expected_prefix = f"{tmp_path / 'src'}{os.pathsep}/some/other/path"
     assert calls[0][0] == [str(local_py), "-m", "pytest", "-q", "tests/"]
+    assert calls[0][1] is not None
     assert calls[0][1]["PYTHONPATH"] == expected_prefix
     assert calls[1][0][:3] == [str(local_py), "-m", "hullguard.cli"]
     assert "--verify-idempotent" in calls[1][0]
+    assert calls[1][1] is not None
     assert calls[1][1]["PYTHONPATH"] == expected_prefix
 
     calls.clear()
@@ -97,9 +131,11 @@ def test_run_tests_prepends_worktree_src_to_pythonpath_for_pytest_and_smoke(
         "-q",
         "tests/",
     ]
+    assert calls[0][1] is not None
     assert calls[0][1]["PYTHONPATH"] == expected_prefix
     assert calls[1][0][:3] == [str(local_py), "-m", "hullguard.cli"]
     assert "--verify-idempotent" in calls[1][0]
+    assert calls[1][1] is not None
     assert calls[1][1]["PYTHONPATH"] == expected_prefix
 
     forwarded: list[tuple[Path, bool]] = []
@@ -162,14 +198,8 @@ def test_bump_version_syncs_docs_preserves_history_and_respects_no_lock(
         encoding="utf-8",
     )
 
-    lock_calls: list[list[str]] = []
-    monkeypatch.setattr(dev.shutil, "which", lambda name: "/usr/bin/uv" if name == "uv" else None)
-
-    def fake_run(cmd, *, cwd=None, check=False, **kwargs):
-        lock_calls.append(list(cmd))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
-
-    monkeypatch.setattr(dev.subprocess, "run", fake_run)
+    _patch_which(monkeypatch, dev, {"uv": "/usr/bin/uv"})
+    lock_calls = _patch_subprocess_run(monkeypatch, dev)
 
     # sync_lock=False skips uv lock --offline
     old_v, new_v = dev.bump_version("0.0.5", repo_root=tmp_path, sync_lock=False)
@@ -187,7 +217,7 @@ def test_bump_version_syncs_docs_preserves_history_and_respects_no_lock(
 
     # sync_lock=True invokes uv lock --offline
     dev.bump_version("0.0.6", repo_root=tmp_path, sync_lock=True)
-    assert lock_calls == [["/usr/bin/uv", "lock", "--offline"]]
+    assert [cmd for cmd, _ in lock_calls] == [["/usr/bin/uv", "lock", "--offline"]]
 
     # CLI bump --no-lock prints bumped version and updated files cleanly
     monkeypatch.setattr(dev, "REPO_ROOT", tmp_path)
@@ -222,19 +252,14 @@ def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
     wheel.write_bytes(b"fake-wheel-bytes")
 
     # Capture calls when uv is available
-    uv_calls: list[list[str]] = []
-    uv_envs: list[dict[str, str] | None] = []
-    monkeypatch.setattr(dev.shutil, "which", lambda name: "/usr/bin/uv" if name == "uv" else None)
+    _patch_which(monkeypatch, dev, {"uv": "/usr/bin/uv"})
     monkeypatch.setenv("PYTHONPATH", "/stale/path")
 
-    def fake_uv_run(cmd, *, cwd=None, env=None, check=False, **kwargs):
-        uv_calls.append(list(cmd))
-        uv_envs.append(env)
+    def on_uv_run(cmd: list[str]) -> None:
         if len(cmd) >= 2 and cmd[1] == "venv":
             _make_python_bin(Path(cmd[2]))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
 
-    monkeypatch.setattr(dev.subprocess, "run", fake_uv_run)
+    uv_calls = _patch_subprocess_run(monkeypatch, dev, on_run=on_uv_run)
     verified = dev.verify_wheel(repo_root=tmp_path, write_sha256=True)
     assert verified == wheel
 
@@ -242,63 +267,101 @@ def test_verify_wheel_writes_sha256_and_supports_uv_and_pip_fallback(
     expected_digest = hashlib.sha256(b"fake-wheel-bytes").hexdigest()
     assert sha_file.read_text(encoding="utf-8") == f"{expected_digest}  {wheel.name}\n"
 
-    assert any("--offline" in c and "--no-deps" in c for c in uv_calls)
-    assert any("hullguard.render_config_ui()" in " ".join(c) for c in uv_calls)
-    assert any("--inspect" in c and "--json" in c for c in uv_calls)
+    uv_cmds = [cmd for cmd, _ in uv_calls]
+    assert any("--offline" in c and "--no-deps" in c for c in uv_cmds)
+    assert any("hullguard.render_config_ui()" in " ".join(c) for c in uv_cmds)
+    assert any("--inspect" in c and "--json" in c for c in uv_cmds)
     # Verification commands strip PYTHONPATH so installed wheel is tested in isolation
-    assert uv_envs[-1] is not None and "PYTHONPATH" not in uv_envs[-1]
+    last_uv_env = uv_calls[-1][1]
+    assert last_uv_env is not None and "PYTHONPATH" not in last_uv_env
 
     # Fallback without uv uses venv + pip --no-deps --no-index
-    pip_calls: list[list[str]] = []
-    monkeypatch.setattr(dev.shutil, "which", lambda name: None)
+    _patch_which(monkeypatch, dev)
 
-    def fake_pip_run(cmd, *, cwd=None, env=None, check=False, **kwargs):
-        pip_calls.append(list(cmd))
+    def on_pip_run(cmd: list[str]) -> None:
         if len(cmd) >= 3 and cmd[1:3] == ["-m", "venv"]:
             _make_python_bin(Path(cmd[3]))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
 
-    monkeypatch.setattr(dev.subprocess, "run", fake_pip_run)
+    pip_calls = _patch_subprocess_run(monkeypatch, dev, on_run=on_pip_run)
     dev.verify_wheel(repo_root=tmp_path, wheel_path=wheel)
     assert any(
-        c[1:5] == ["-m", "pip", "install", "--no-deps"] and "--no-index" in c for c in pip_calls
+        c[1:5] == ["-m", "pip", "install", "--no-deps"] and "--no-index" in c for c, _ in pip_calls
     )
 
 
-def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(tmp_path: Path) -> None:
+@pytest.mark.parametrize("executables", [{"uv": "/usr/bin/uv"}, {}])
+def test_verify_wheel_raises_when_venv_python_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    executables: dict[str, str],
+) -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    (tmp_path / "src" / "hullguard").mkdir(parents=True)
+    (tmp_path / "src" / "hullguard" / "_version.py").write_text(
+        '__version__ = "0.0.4"\n', encoding="utf-8"
+    )
+    (tmp_path / "tests" / "fixtures").mkdir(parents=True)
+    (tmp_path / "tests" / "fixtures" / "benchy_klipper.gcode").write_text(
+        "; ok\n", encoding="utf-8"
+    )
+    wheel = tmp_path / "dist" / "hullguard-0.0.4-py3-none-any.whl"
+    wheel.parent.mkdir(parents=True)
+    wheel.write_bytes(b"fake-wheel-bytes")
+
+    _patch_which(monkeypatch, dev, executables)
+    calls = _patch_subprocess_run(monkeypatch, dev)
+
+    with pytest.raises(FileNotFoundError, match="Virtualenv Python interpreter not found"):
+        dev.verify_wheel(repo_root=tmp_path, wheel_path=wheel)
+
+    assert len(calls) == 1
+
+
+def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
 
     # Passes on actual repository
     checked = dev.check_docs(repo_root=REPO_ROOT)
     assert checked >= 5
 
-    # Valid synthetic tree (including code-block ignore and srcset)
+    # Valid synthetic tree (including code-block ignore, empty src/srcset, and srcset)
     (tmp_path / "docs" / "images").mkdir(parents=True)
     (tmp_path / "docs" / "images" / "hero.png").write_bytes(b"png")
     (tmp_path / "README.md").write_text(
         '<img src="docs/images/hero.png">\n'
+        '<img src="">\n'
         '<source srcset="docs/images/hero.png">\n'
+        '<source srcset=" , ">\n'
         "![hero](docs/images/hero.png)\n"
         "[External](https://example.com)\n"
         '`src="//ignored"` `[dead](missing.md)`\n',
         encoding="utf-8",
     )
-    (tmp_path / "docs" / "orca-cloud.md").write_text(
+    # Synthetic repository omitting docs/orca-cloud.md passes cleanly
+    assert dev.check_docs(repo_root=tmp_path) == 1
+
+    orca_cloud = tmp_path / "docs" / "orca-cloud.md"
+    orca_cloud.write_text(
         "HullGuard plugin description for OrcaCloud. " * 3
-        + "\n![Hero](images/hero.png)\n"
+        + '\n<img src=""><source srcset=" , ">\n'
+        + "![Hero](images/hero.png)\n"
         + "[Repo](https://github.com/GCheung55/HullGuard)\n",
         encoding="utf-8",
     )
-    assert dev.check_docs(repo_root=tmp_path) == 2
+    with count_path_opens(monkeypatch, orca_cloud) as opens:
+        assert dev.check_docs(repo_root=tmp_path) == 2
+    assert opens.count == 1
 
-    # Broken links and invalid orca-cloud links fail clearly
+    # Broken links and invalid orca-cloud links (including HTML src and srcset) fail clearly
     (tmp_path / "README.md").write_text(
         "[Missing](docs/missing.md)\n"
         '<img src="docs/images/nope.png">\n'
         '<source srcset="docs/images/missing2.png 2x">\n',
         encoding="utf-8",
     )
-    (tmp_path / "docs" / "orca-cloud.md").write_text(
+    orca_cloud.write_text(
         "Too short\n![Remote](https://example.com/img.png)\n[Relative](../README.md)\n",
         encoding="utf-8",
     )
@@ -312,6 +375,72 @@ def test_check_docs_passes_on_repo_and_valid_tree_and_flags_errors(tmp_path: Pat
     assert "between 100 and 10000" in msg
     assert "repo-relative path" in msg
     assert "full https:// URL" in msg
+
+    # Invalid HTML src and srcset in docs/orca-cloud.md report cleanly
+    (tmp_path / "README.md").write_text("Valid README\n", encoding="utf-8")
+    orca_cloud.write_text(
+        "HullGuard plugin description for OrcaCloud. " * 3
+        + '\n<img src="https://example.com/remote.png">\n'
+        + '<source srcset="images/hero.png 1x, //cdn.example.com/hero@2x.png 2x">\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError) as html_exc_info:
+        dev.check_docs(repo_root=tmp_path)
+    html_msg = str(html_exc_info.value)
+    assert (
+        "docs/orca-cloud.md: HTML src must use a repo-relative path, "
+        "got 'https://example.com/remote.png'" in html_msg
+    )
+    assert (
+        "docs/orca-cloud.md: HTML srcset must use a repo-relative path, "
+        "got '//cdn.example.com/hero@2x.png'" in html_msg
+    )
+
+
+def test_check_docs_validates_markdown_badge_outer_links(tmp_path: Path) -> None:
+    dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
+    (tmp_path / "docs" / "images").mkdir(parents=True)
+    (tmp_path / "docs" / "images" / "hero.png").write_bytes(b"png")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "hullguard"\n', encoding="utf-8")
+
+    # 1. Valid outer link wrapping an image badge passes in README.md and docs/orca-cloud.md
+    (tmp_path / "README.md").write_text(
+        "[![badge](docs/images/hero.png)](pyproject.toml)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "orca-cloud.md").write_text(
+        "HullGuard plugin description for OrcaCloud. " * 3
+        + "\n[![badge](images/hero.png)](https://github.com/GCheung55/HullGuard)\n",
+        encoding="utf-8",
+    )
+    assert dev.check_docs(repo_root=tmp_path) == 2
+
+    # 2. Broken relative outer link wrapping an image badge fails check_docs
+    (tmp_path / "README.md").write_text(
+        "[![badge](docs/images/hero.png)](does_not_exist.toml)\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"README\.md: broken link: does_not_exist\.toml"):
+        dev.check_docs(repo_root=tmp_path)
+
+    # 3. Relative outer link wrapping an image badge in docs/orca-cloud.md requires https://
+    (tmp_path / "README.md").write_text(
+        "[![badge](docs/images/hero.png)](pyproject.toml)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "orca-cloud.md").write_text(
+        "HullGuard plugin description for OrcaCloud. " * 3
+        + "\n[![badge](images/hero.png)](../README.md)\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"docs/orca-cloud\.md: non-image link must use a full https:// URL, "
+            r"got '\.\./README\.md'"
+        ),
+    ):
+        dev.check_docs(repo_root=tmp_path)
 
 
 def test_dev_parser_subcommands_and_flags() -> None:
@@ -373,17 +502,22 @@ def test_ui_commands_invoke_npm_and_write_build_stamp(
 ) -> None:
     dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     _seed_ui_workspace(tmp_path, with_node_modules=True, with_html=False)
-    monkeypatch.setattr(
-        dev.shutil, "which", lambda name: "/opt/node/npm" if name == "npm" else None
-    )
+    _patch_which(monkeypatch, dev, {"npm": "/opt/node/npm"})
 
     calls: list[list[str]] = []
 
-    def fake_run(cmd, *, cwd=None, check=False, **kwargs):
+    def fake_run(
+        cmd: Sequence[str],
+        *,
+        cwd: Path | None = None,
+        check: bool = False,
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
         assert cwd == tmp_path
         assert check is True
-        calls.append(list(cmd))
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
+        cmd_list = list(cmd)
+        calls.append(cmd_list)
+        return subprocess.CompletedProcess(args=cmd_list, returncode=0)
 
     monkeypatch.setattr(dev.subprocess, "run", fake_run)
     prefix = str(tmp_path / "ui")
@@ -427,14 +561,12 @@ def test_ui_commands_fail_when_npm_or_node_modules_missing(
 ) -> None:
     dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     _seed_ui_workspace(tmp_path, with_node_modules=False, with_html=False)
-    monkeypatch.setattr(
-        dev.shutil, "which", lambda name: "/opt/node/npm" if name == "npm" else None
-    )
+    _patch_which(monkeypatch, dev, {"npm": "/opt/node/npm"})
 
     with pytest.raises(FileNotFoundError, match=r"python scripts/dev\.py ui-install"):
         dev.ui_build(repo_root=tmp_path)
 
-    monkeypatch.setattr(dev.shutil, "which", lambda name: None)
+    _patch_which(monkeypatch, dev)
     with pytest.raises(FileNotFoundError, match=r"Node\.js >=22"):
         dev.ui_install(repo_root=tmp_path)
 
@@ -483,18 +615,22 @@ def test_ensure_ui_built_skip_and_rebuild_conditions(
 ) -> None:
     dev = load_script_module("hullguard_dev_script", "scripts/dev.py")
     monkeypatch.delenv("HULLGUARD_SKIP_UI_BUILD", raising=False)
-    monkeypatch.setattr(
-        dev.shutil, "which", lambda name: "/opt/node/npm" if name == "npm" else None
-    )
+    _patch_which(monkeypatch, dev, {"npm": "/opt/node/npm"})
 
     build_calls: list[int] = []
 
-    def fake_run(cmd, *, cwd=None, check=False, **kwargs):
+    def fake_run(
+        cmd: Sequence[str],
+        *,
+        cwd: Path | None = None,
+        check: bool = False,
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
         build_calls.append(1)
         html_path = tmp_path / "src" / "hullguard" / "assets" / "config_ui.html"
         html_path.parent.mkdir(parents=True, exist_ok=True)
         html_path.write_text("<html>rebuilt</html>\n", encoding="utf-8")
-        return subprocess.CompletedProcess(args=cmd, returncode=0)
+        return subprocess.CompletedProcess(args=list(cmd), returncode=0)
 
     monkeypatch.setattr(dev.subprocess, "run", fake_run)
 
@@ -540,11 +676,21 @@ def test_run_tests_calls_ensure_ui_built(tmp_path: Path, monkeypatch: pytest.Mon
     _make_python_bin(tmp_path / ".venv")
 
     ensured: list[Path] = []
-    monkeypatch.setattr(dev, "ensure_ui_built", lambda root: ensured.append(root) or False)
-    monkeypatch.setattr(
-        dev.subprocess,
-        "run",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(args=cmd, returncode=0),
-    )
+
+    def fake_ensure_ui_built(root: Path) -> bool:
+        ensured.append(root)
+        return False
+
+    monkeypatch.setattr(dev, "ensure_ui_built", fake_ensure_ui_built)
+    _patch_subprocess_run(monkeypatch, dev)
     dev.run_tests(repo_root=tmp_path)
     assert ensured == [tmp_path]
+
+
+def test_pyproject_uses_pep639_license_metadata_without_deprecated_classifier() -> None:
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    project = pyproject["project"]
+
+    assert project["license"] == "AGPL-3.0-or-later"
+    assert "LICENSE" in project["license-files"]
+    assert not any(c.startswith("License ::") for c in project["classifiers"])

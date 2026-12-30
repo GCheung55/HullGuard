@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +23,7 @@ _SECURITY_UNSUPPORTED_RE = re.compile(r"^(\|\s*`<\s*)\d+\.\d+\.\d+(`\s*\|)", re.
 _FENCED_CODE_RE = re.compile(r"(```.*?```|~~~.*?~~~)", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"(``.*?``|`[^`\n]*`)")
 _MD_LINK_RE = re.compile(r"(!?)\[([^\[\]]*)\]\(([^)]+)\)")
+_MD_BADGE_LINK_RE = re.compile(r"\[!\[[^\[\]]*\]\([^)]+\)\]\(([^)]+)\)")
 _HTML_SRC_RE = re.compile(
     r"""\b(src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)')""",
     re.IGNORECASE,
@@ -221,50 +222,37 @@ def verify_wheel(
     with tempfile.TemporaryDirectory(prefix="hullguard_wheel_verify_") as tmp_dir:
         venv_dir = Path(tmp_dir) / "venv"
         if uv_bin is not None:
-            subprocess.run(
-                [uv_bin, "venv", str(venv_dir), "--python", str(base_python)],
-                cwd=repo_root,
-                check=True,
-            )
-            vpy = _venv_python(venv_dir)
-            if vpy is None:
-                raise FileNotFoundError(f"Virtualenv Python interpreter not found in {venv_dir}")
-            subprocess.run(
-                [
-                    uv_bin,
-                    "pip",
-                    "install",
-                    "--python",
-                    str(vpy),
-                    "--no-deps",
-                    "--offline",
-                    str(wheel),
-                ],
-                cwd=repo_root,
-                check=True,
-            )
+            venv_cmd = [uv_bin, "venv", str(venv_dir), "--python", str(base_python)]
         else:
-            subprocess.run(
-                [str(base_python), "-m", "venv", str(venv_dir)],
-                cwd=repo_root,
-                check=True,
-            )
-            vpy = _venv_python(venv_dir)
-            if vpy is None:
-                raise FileNotFoundError(f"Virtualenv Python interpreter not found in {venv_dir}")
-            subprocess.run(
-                [
-                    str(vpy),
-                    "-m",
-                    "pip",
-                    "install",
-                    "--no-deps",
-                    "--no-index",
-                    str(wheel),
-                ],
-                cwd=repo_root,
-                check=True,
-            )
+            venv_cmd = [str(base_python), "-m", "venv", str(venv_dir)]
+        subprocess.run(venv_cmd, cwd=repo_root, check=True)
+
+        vpy = _venv_python(venv_dir)
+        if vpy is None:
+            raise FileNotFoundError(f"Virtualenv Python interpreter not found in {venv_dir}")
+
+        if uv_bin is not None:
+            install_cmd = [
+                uv_bin,
+                "pip",
+                "install",
+                "--python",
+                str(vpy),
+                "--no-deps",
+                "--offline",
+                str(wheel),
+            ]
+        else:
+            install_cmd = [
+                str(vpy),
+                "-m",
+                "pip",
+                "install",
+                "--no-deps",
+                "--no-index",
+                str(wheel),
+            ]
+        subprocess.run(install_cmd, cwd=repo_root, check=True)
 
         verify_expr = (
             "import hullguard; "
@@ -311,6 +299,59 @@ def _clean_md_target(raw_target: str) -> str:
     return re.split(r'\s+(?=["\'])', target, maxsplit=1)[0].strip()
 
 
+def _iter_html_src_targets(scan_text: str) -> Iterator[tuple[str, str]]:
+    """Yield `(attr_name, target)` pairs for HTML `src` and `srcset` attributes."""
+    for match in _HTML_SRC_RE.finditer(scan_text):
+        attr_name = match.group(1).lower()
+        attr_val = match.group(2) if match.group(2) is not None else match.group(3)
+        if attr_name == "src":
+            target = attr_val.strip()
+            if target:
+                yield attr_name, target
+        else:
+            for entry in attr_val.split(","):
+                parts = entry.strip().split()
+                if parts:
+                    yield attr_name, parts[0]
+
+
+def validate_orca_cloud_doc(text: str, scan_text: str | None = None) -> list[str]:
+    """Validate OrcaCloud-specific length, image, and link constraints."""
+    if scan_text is None:
+        scan_text = _strip_code_spans(text)
+
+    errors: list[str] = []
+    if not (100 <= len(text) <= 10000):
+        errors.append(f"docs/orca-cloud.md: length {len(text)} must be between 100 and 10000")
+    for match in _MD_LINK_RE.finditer(scan_text):
+        is_img, _, raw_target = match.groups()
+        target = _clean_md_target(raw_target)
+        if is_img:
+            if target.startswith(("//", "/")) or target.lower().startswith(_IGNORED_SCHEMES):
+                errors.append(
+                    f"docs/orca-cloud.md: image must use a repo-relative path, got {target!r}"
+                )
+        elif not target.startswith("https://"):
+            errors.append(
+                f"docs/orca-cloud.md: non-image link must use a full https:// URL, got {target!r}"
+            )
+    for match in _MD_BADGE_LINK_RE.finditer(scan_text):
+        target = _clean_md_target(match.group(1))
+        if not target.startswith("https://"):
+            errors.append(
+                f"docs/orca-cloud.md: non-image link must use a full https:// URL, got {target!r}"
+            )
+    for attr_name, src_candidate in _iter_html_src_targets(scan_text):
+        if src_candidate.startswith(("//", "/")) or src_candidate.lower().startswith(
+            _IGNORED_SCHEMES
+        ):
+            errors.append(
+                f"docs/orca-cloud.md: HTML {attr_name} must use a repo-relative path, "
+                f"got {src_candidate!r}"
+            )
+    return errors
+
+
 def check_docs(*, repo_root: Path = REPO_ROOT) -> int:
     """Validate relative links/assets across docs and `docs/orca-cloud.md` constraints."""
     root_resolved = repo_root.resolve()
@@ -351,61 +392,29 @@ def check_docs(*, repo_root: Path = REPO_ROOT) -> int:
         if not resolved.exists():
             errors.append(f"{rel_source}: broken {label}: {raw_target}")
 
+    orca_cloud = docs_dir / "orca-cloud.md"
+    orca_cloud_content: tuple[str, str] | None = None
+
     for doc_file in doc_files:
-        scan_text = _strip_code_spans(doc_file.read_text(encoding="utf-8"))
+        raw_text = doc_file.read_text(encoding="utf-8")
+        scan_text = _strip_code_spans(raw_text)
+        if doc_file == orca_cloud:
+            orca_cloud_content = (raw_text, scan_text)
         for match in _MD_LINK_RE.finditer(scan_text):
             is_img, _, raw_target = match.groups()
             target = _clean_md_target(raw_target)
             _check_relative_target(doc_file, target, "image" if is_img else "link")
 
-        for match in _HTML_SRC_RE.finditer(scan_text):
-            attr_name = match.group(1).lower()
-            attr_val = match.group(2) if match.group(2) is not None else match.group(3)
-            if attr_name == "src":
-                _check_relative_target(doc_file, attr_val, "src")
-            else:
-                for entry in attr_val.split(","):
-                    parts = entry.strip().split()
-                    if parts:
-                        _check_relative_target(doc_file, parts[0], "srcset")
+        for match in _MD_BADGE_LINK_RE.finditer(scan_text):
+            target = _clean_md_target(match.group(1))
+            _check_relative_target(doc_file, target, "link")
 
-    orca_cloud = docs_dir / "orca-cloud.md"
-    if orca_cloud.is_file():
-        oc_text = orca_cloud.read_text(encoding="utf-8")
-        if not (100 <= len(oc_text) <= 10000):
-            errors.append(
-                f"docs/orca-cloud.md: length {len(oc_text)} must be between 100 and 10000"
-            )
-        oc_scan = _strip_code_spans(oc_text)
-        for match in _MD_LINK_RE.finditer(oc_scan):
-            is_img, _, raw_target = match.groups()
-            target = _clean_md_target(raw_target)
-            if is_img:
-                if target.startswith(("//", "/")) or target.lower().startswith(_IGNORED_SCHEMES):
-                    errors.append(
-                        f"docs/orca-cloud.md: image must use a repo-relative path, got {target!r}"
-                    )
-            elif not target.startswith("https://"):
-                errors.append(
-                    "docs/orca-cloud.md: non-image link must use a full https:// URL, "
-                    f"got {target!r}"
-                )
-        for match in _HTML_SRC_RE.finditer(oc_scan):
-            attr_name = match.group(1).lower()
-            attr_val = match.group(2) if match.group(2) is not None else match.group(3)
-            candidates = (
-                [attr_val.strip()]
-                if attr_name == "src"
-                else [e.strip().split()[0] for e in attr_val.split(",") if e.strip()]
-            )
-            for src_candidate in candidates:
-                if src_candidate.startswith(("//", "/")) or src_candidate.lower().startswith(
-                    _IGNORED_SCHEMES
-                ):
-                    errors.append(
-                        f"docs/orca-cloud.md: HTML {attr_name} must use a repo-relative path, "
-                        f"got {src_candidate!r}"
-                    )
+        for attr_name, target in _iter_html_src_targets(scan_text):
+            _check_relative_target(doc_file, target, attr_name)
+
+    if orca_cloud_content is not None:
+        oc_text, oc_scan = orca_cloud_content
+        errors.extend(validate_orca_cloud_doc(oc_text, oc_scan))
 
     if errors:
         formatted = "\n".join(f"  - {err}" for err in errors)
