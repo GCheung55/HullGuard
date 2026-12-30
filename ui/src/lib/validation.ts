@@ -230,8 +230,9 @@ export function validateField(
   rawVal: unknown,
   loadedErrors?: Record<string, string>,
 ): string | null {
-  if (loadedErrors?.[field.name]) {
-    return loadedErrors[field.name] ?? null;
+  const loadedErr = loadedErrors?.[field.name];
+  if (loadedErr) {
+    return loadedErr;
   }
   if (field.kind === "bool") {
     if (typeof rawVal !== "boolean") {

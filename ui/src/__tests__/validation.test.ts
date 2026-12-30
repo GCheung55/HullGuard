@@ -206,6 +206,9 @@ describe("formatting helpers", () => {
     expect(formatDefaultValue(getField("target_solid_types"))).toBe(
       "Internal solid infill, Solid infill",
     );
+    expect(formatDefaultValue({ ...getField("target_solid_types"), default: "Solid infill" })).toBe(
+      "Solid infill",
+    );
     expect(formatDefaultValue(getField("m82_resync_mode"))).toBe("local_g92");
   });
 
@@ -244,6 +247,10 @@ describe("type checking and migration", () => {
     expect(isExpectedLoadedType(getField("target_solid_types"), [""])).toBe(false);
     expect(isExpectedLoadedType(getField("target_solid_types"), [123])).toBe(false);
     expect(isExpectedLoadedType(getField("target_solid_types"), "Solid")).toBe(false);
+
+    expect(
+      isExpectedLoadedType({ ...getField("enabled"), kind: "unknown" as FieldSpec["kind"] }, true),
+    ).toBe(false);
   });
 
   it("detects wrong loaded types and reports expected vs actual", () => {
@@ -343,6 +350,12 @@ describe("type checking and migration", () => {
     expect(res.values.target_solid_types).toBe("Valid\n42");
     expect(res.loadedErrors.solid_flow_mult).toContain("expected float, got string");
     expect(res.values.solid_flow_mult).toBe("bad");
+
+    const nonArrayRes = migrateLoadedConfig(SCHEMA, FIELD_BY_NAME, {
+      target_solid_types: 123,
+    });
+    expect(nonArrayRes.loadedErrors.target_solid_types).toContain("expected str_list, got number");
+    expect(nonArrayRes.values.target_solid_types).toBe("123");
   });
 });
 
@@ -369,6 +382,16 @@ describe("field and cross-field validation", () => {
     expect(validateField(intField, -1)).toBe("Must be between 0 and 10.");
     expect(validateField(intField, 11)).toBe("Must be between 0 and 10.");
     expect(validateField(intField, "999999999999999999999")).toBe("Must be between 0 and 10.");
+    expect(validateField(intField, null)).toBe("Must be a whole number between 0 and 10.");
+    expect(validateField(intField, undefined)).toBe("Must be a whole number between 0 and 10.");
+
+    const unboundedInt: FieldSpec = {
+      ...intField,
+      min_val: undefined,
+      max_val: undefined,
+    };
+    expect(validateField(unboundedInt, Number.MAX_SAFE_INTEGER)).toBeNull();
+    expect(validateField(unboundedInt, Number.MIN_SAFE_INTEGER)).toBeNull();
   });
 
   it("validates float fields with inclusive finite bounds and empty-string rejection", () => {
@@ -382,13 +405,27 @@ describe("field and cross-field validation", () => {
     expect(validateField(flowField, 1.01)).toBe("Must be between 0.75 and 1.00.");
     expect(validateField(flowField, "Infinity")).toBe("Must be between 0.75 and 1.00.");
     expect(validateField(flowField, "abc")).toBe("Must be between 0.75 and 1.00.");
+
+    const unboundedFloat: FieldSpec = {
+      ...flowField,
+      min_val: undefined,
+      max_val: undefined,
+    };
+    expect(validateField(unboundedFloat, -1e100)).toBeNull();
+    expect(validateField(unboundedFloat, 1e100)).toBeNull();
   });
 
-  it("validates enum choices", () => {
+  it("validates enum choices and unsupported field kinds", () => {
     const enumField = getField("m82_resync_mode");
     expect(validateField(enumField, "local_g92")).toBeNull();
     expect(validateField(enumField, "offset_propagate")).toBeNull();
     expect(validateField(enumField, "other")).toBe("Select a valid option.");
+    expect(validateField({ ...enumField, choices: undefined }, "local_g92")).toBe(
+      "Select a valid option.",
+    );
+    expect(validateField({ ...enumField, kind: "unknown" as FieldSpec["kind"] }, "x")).toBe(
+      "Unsupported field kind.",
+    );
   });
 
   it("validates str_list allow_empty rule", () => {
@@ -420,6 +457,50 @@ describe("field and cross-field validation", () => {
     expect(res.allErrors.target_solid_types).toBe(
       "Target and excluded lists must not overlap (top surface).",
     );
+
+    // String-valued lists (textarea inputs) with blank lines also detect overlap
+    values.target_solid_types = "Top Surface\n \nInternal solid infill";
+    values.excluded_surface_types = "top surface\n\nBottom surface";
+    const strRes = validateAllFields(SCHEMA, values);
+    expect(strRes.crossFieldErrors.target_solid_types).toBe(
+      "Target and excluded lists must not overlap (top surface).",
+    );
+    expect(strRes.crossFieldErrors.excluded_surface_types).toBe(
+      "Target and excluded lists must not overlap (top surface).",
+    );
+
+    // Skips cross-field check when either field has a loadedError
+    expect(
+      validateAllFields(SCHEMA, values, { target_solid_types: "bad" }).crossFieldErrors,
+    ).toEqual({});
+    expect(
+      validateAllFields(SCHEMA, values, { excluded_surface_types: "bad" }).crossFieldErrors,
+    ).toEqual({});
+
+    // Handles non-array, unknown, wrong-arity, and empty-name cross-field rules cleanly
+    expect(
+      validateAllFields(
+        { ...SCHEMA, cross_field_rules: undefined as unknown as UiSchema["cross_field_rules"] },
+        values,
+      ).crossFieldErrors,
+    ).toEqual({});
+    expect(
+      validateAllFields(
+        {
+          ...SCHEMA,
+          cross_field_rules: [
+            {
+              rule: "unknown_rule" as "disjoint_casefold",
+              fields: ["target_solid_types", "excluded_surface_types"],
+            },
+            { rule: "disjoint_casefold", fields: ["target_solid_types"] },
+            { rule: "disjoint_casefold", fields: ["", "excluded_surface_types"] },
+            { rule: "disjoint_casefold", fields: ["target_solid_types", ""] },
+          ],
+        },
+        values,
+      ).crossFieldErrors,
+    ).toEqual({});
   });
 
   it("counts primary and advanced errors together", () => {
@@ -455,6 +536,34 @@ describe("customization count and save payload", () => {
 
     // Loaded errors count as customized
     expect(countAdvancedCustomized(SCHEMA, values, { excluded_surface_types: "bad" })).toBe(3);
+
+    // Covers advanced int and float edge coercions (null, empty, invalid)
+    const numericSchema: UiSchema = {
+      ...SCHEMA,
+      fields: [
+        {
+          ...getField("propagate_layers"),
+          name: "adv_int",
+          tier: "advanced",
+        },
+        getField("min_prev_sparse_e_mm"),
+      ],
+    };
+    expect(countAdvancedCustomized(numericSchema, { adv_int: "2", min_prev_sparse_e_mm: 0 })).toBe(
+      0,
+    );
+    expect(countAdvancedCustomized(numericSchema, { adv_int: "3", min_prev_sparse_e_mm: 0 })).toBe(
+      1,
+    );
+    expect(
+      countAdvancedCustomized(numericSchema, { adv_int: "abc", min_prev_sparse_e_mm: null }),
+    ).toBe(2);
+    expect(
+      countAdvancedCustomized(numericSchema, { adv_int: null, min_prev_sparse_e_mm: "" }),
+    ).toBe(2);
+    expect(
+      countAdvancedCustomized(numericSchema, { adv_int: 2, min_prev_sparse_e_mm: "abc" }),
+    ).toBe(1);
   });
 
   it("builds typed save payload from string/array form values", () => {
@@ -480,5 +589,15 @@ describe("customization count and save payload", () => {
       excluded_surface_types: ["Top surface"],
     });
     expect(payload.excluded_surface_types).not.toBe(values.excluded_surface_types);
+
+    const nullPayload = buildSavePayload(SCHEMA, {
+      ...values,
+      propagate_layers: null,
+      min_prev_sparse_e_mm: undefined,
+      m82_resync_mode: null,
+    });
+    expect(nullPayload.propagate_layers).toBe(0);
+    expect(nullPayload.min_prev_sparse_e_mm).toBe(0);
+    expect(nullPayload.m82_resync_mode).toBe("");
   });
 });

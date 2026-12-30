@@ -96,6 +96,51 @@ describe("createOrcaBridge", () => {
       readOnly: false,
       hasPresetOverride: false,
     });
+
+    bridge.restoreDefaults();
+    expect(bridge.getConfig()).toEqual({});
+    expect(bridge.getContext()).toEqual({
+      scope: "global",
+      readOnly: false,
+      hasPresetOverride: false,
+    });
+  });
+
+  it("normalizes non-string scope in preview context to global default", () => {
+    const bridge = createOrcaBridge({
+      __HULLGUARD_PREVIEW_CONTEXT__: {
+        scope: 123,
+        readOnly: true,
+        hasPresetOverride: true,
+      },
+    });
+    expect(bridge.getContext()).toEqual({
+      scope: "global",
+      readOnly: true,
+      hasPresetOverride: true,
+    });
+  });
+
+  it("resolves default window when hostWindow argument is omitted", () => {
+    const standalone = createOrcaBridge();
+    expect(standalone.isStandalone).toBe(true);
+    expect(standalone.getConfig()).toEqual({});
+    expect(standalone.getContext()).toEqual({
+      scope: "global",
+      readOnly: false,
+      hasPresetOverride: false,
+    });
+
+    const hostOrca = { getConfig: vi.fn(() => ({ enabled: false })) };
+    vi.stubGlobal("window", { orca: hostOrca });
+    try {
+      const wrapped = createOrcaBridge();
+      expect(wrapped.isStandalone).toBe(false);
+      expect(wrapped.getConfig()).toEqual({ enabled: false });
+      expect(hostOrca.getConfig).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("supports registering theme listeners in standalone mode", () => {
