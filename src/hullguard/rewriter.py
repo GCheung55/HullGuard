@@ -27,6 +27,18 @@ _E_PARAM_RE: re.Pattern[str] = re.compile(
     r"(?<=\s)E([^\s*]+)",
     re.IGNORECASE,
 )
+_FAST_NUM_PAT = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
+_FAST_NON_E_PARAM = rf"[ \t]+[A-DF-Za-df-z]{_FAST_NUM_PAT}"
+_FAST_MOTION_VALID_RE: re.Pattern[str] = re.compile(
+    rf"[ \t]*G[0-3](?:[ \t]+[A-Za-z]{_FAST_NUM_PAT})*(?:[ \t]*\*\d+)?[ \t]*(?:\r?\n)?\Z",
+    re.ASCII,
+)
+_FAST_MOTION_SINGLE_E_RE: re.Pattern[str] = re.compile(
+    rf"[ \t]*G[0-3](?:{_FAST_NON_E_PARAM})*[ \t]+[Ee]({_FAST_NUM_PAT})"
+    rf"(?:{_FAST_NON_E_PARAM})*(?:[ \t]*\*\d+)?[ \t]*(?:\r?\n)?\Z",
+    re.ASCII,
+)
+_FAST_MOTION_REGEX_MAX_LEN = 256
 _PARAM_RE_CACHE: dict[str, re.Pattern[str]] = {"E": _E_PARAM_RE}
 _INF = math.inf
 
@@ -273,6 +285,20 @@ def _validate_fast_motion_params(
     appears; duplicate ``E`` tokens return ``(False, None)`` so the caller falls back
     to ``parse_line()``.
     """
+    if len(code_part) < _FAST_MOTION_REGEX_MAX_LEN:
+        if not need_e:
+            if _FAST_MOTION_VALID_RE.match(code_part) is not None:
+                return (True, None)
+        else:
+            match = _FAST_MOTION_SINGLE_E_RE.match(code_part)
+            if match is not None:
+                return (True, float(match.group(1)))
+            if (
+                "E" not in code_part
+                and "e" not in code_part
+                and _FAST_MOTION_VALID_RE.match(code_part) is not None
+            ):
+                return (True, None)
     valid, e_val, _, _ = _scan_fast_motion_params(code_part, need_e=need_e)
     return (valid, e_val)
 
@@ -289,6 +315,16 @@ def _shift_e_token_fast(
     token is found and shifted, or ``None`` when the line has missing, duplicate, malformed,
     or non-finite parameters and should fall back to ``parse_line``.
     """
+    if len(code_part) < _FAST_MOTION_REGEX_MAX_LEN:
+        match = _FAST_MOTION_SINGLE_E_RE.match(code_part)
+        if match is not None:
+            shifted = float(match.group(1)) + e_offset
+            if -1e-9 < shifted < 1e-9:
+                shifted = 0.0
+            e_start = match.start(1) - 1
+            e_end = match.end(1)
+            return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[e_end:]}"
+
     valid, e_val, e_start, e_end = _scan_fast_motion_params(code_part, need_e=True)
     if not valid or e_val is None:
         return None
@@ -499,6 +535,7 @@ def _try_passthrough_or_shift_motion(
     e_offset: float,
     needs_rel_e_track: bool,
     local_g92_mode: bool,
+    assume_validated: bool = False,
 ) -> str | None:
     """Validate, optionally shift ``E``, and record lazy motion state for a fast-path move."""
     semi_idx = line.find(";")
@@ -520,7 +557,7 @@ def _try_passthrough_or_shift_motion(
                 return None
             if rel_e_val is not None:
                 lazy.rel_e_accum += rel_e_val
-        else:
+        elif not assume_validated:
             valid, _ = _validate_fast_motion_params(code_part)
             if not valid:
                 return None
@@ -543,6 +580,8 @@ def rewrite_stream(
     version: str,
     line_ending: str = "\n",
     counters: RewriteCounters | None = None,
+    *,
+    assume_validated: bool = False,
 ) -> Iterator[str]:
     """Stream G-code lines in Pass 2, applying internal solid-infill flow attenuation."""
     machine = GCodeStateMachine(track_output_e=True)
@@ -631,6 +670,7 @@ def rewrite_stream(
                         e_offset=e_offset,
                         needs_rel_e_track=needs_rel_e_track,
                         local_g92_mode=local_g92_mode,
+                        assume_validated=assume_validated,
                     )
                     if out_line is None:
                         fallback_line = cur_line
@@ -720,6 +760,7 @@ def rewrite_stream(
                         e_offset=e_offset,
                         needs_rel_e_track=needs_rel_e_track,
                         local_g92_mode=local_g92_mode,
+                        assume_validated=assume_validated,
                     )
                     if out_line is None:
                         fallback_line = cur_line
@@ -793,6 +834,7 @@ def rewrite_stream(
                         e_offset=e_offset,
                         needs_rel_e_track=needs_rel_e_track,
                         local_g92_mode=local_g92_mode,
+                        assume_validated=assume_validated,
                     )
                     if out_line is not None:
                         last_yielded = out_line
