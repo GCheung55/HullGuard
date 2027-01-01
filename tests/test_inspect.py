@@ -415,6 +415,61 @@ class TestRead3mfSettings:
         assert warning_over is not None
         assert "exceeds maximum allowed size" in warning_over
 
+    @pytest.mark.parametrize(
+        ("label", "payload"),
+        [
+            ("nested_arrays", (("[" * 10000) + ("]" * 10000)).encode("utf-8")),
+            ("nested_objects", (('{"a":' * 10000) + "{}" + ("}" * 10000)).encode("utf-8")),
+        ],
+        ids=["nested_arrays", "nested_objects"],
+    )
+    def test_rejects_deeply_nested_json_without_recursion_error(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        label: str,
+        payload: bytes,
+    ) -> None:
+        nested_3mf = tmp_path / f"{label}.3mf"
+        with zipfile.ZipFile(nested_3mf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("Metadata/project_settings.config", payload)
+
+        extracted, warning = read_3mf_settings(nested_3mf)
+        assert extracted == {}
+        assert warning is not None
+        assert warning.startswith("Unable to parse Metadata/project_settings.config:")
+        assert "recursion" in warning.lower()
+        assert "[[[[" not in warning
+        assert '{"a":' not in warning
+
+        rc_text = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(nested_3mf),
+            ]
+        )
+        assert rc_text == 0
+        text_out = capsys.readouterr().out
+        assert f".3mf warning: {warning}" in text_out
+        for line in text_out.splitlines():
+            assert all(not (0x00 <= ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F) for ch in line)
+
+        rc_json = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(nested_3mf),
+                "--json",
+            ]
+        )
+        assert rc_json == 0
+        report = json.loads(capsys.readouterr().out)
+        assert report["project_settings"] == {}
+        assert report["project_settings_warning"] == warning
+
 
 class TestInspectGcodeFile:
     @pytest.mark.parametrize("fixture_name", ["benchy_klipper.gcode", "benchy_bambu.gcode"])

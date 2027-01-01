@@ -121,7 +121,7 @@ def read_3mf_settings(path: Path | str) -> tuple[dict[str, Any], str | None]:
 
     try:
         decoded = json.loads(raw_bytes.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         return ({}, f"Unable to parse Metadata/project_settings.config: {exc}")
 
     if not isinstance(decoded, dict):
