@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import lzma
 import shutil
 import struct
 import zipfile
@@ -178,6 +179,116 @@ class TestRead3mfSettings:
         assert rc_eof == 0
         out_eof = capsys.readouterr().out
         assert f".3mf warning: Invalid or corrupted .3mf zip archive: {eof_3mf.name}" in out_eof
+
+    def test_encrypted_and_unsupported_compression_3mf_returns_warning_without_raising(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # 1. Encrypted entry (general-purpose bit flag 0x0001) raises RuntimeError in zipfile
+        encrypted_3mf = tmp_path / "encrypted.3mf"
+        _write_synthetic_3mf(encrypted_3mf, settings={"gcode_flavor": "Klipper"})
+        raw_enc = bytearray(encrypted_3mf.read_bytes())
+        lfh_enc = raw_enc.find(b"PK\x03\x04")
+        cdh_enc = raw_enc.find(b"PK\x01\x02")
+        assert lfh_enc != -1 and cdh_enc != -1
+        (lfh_flag,) = struct.unpack_from("<H", raw_enc, lfh_enc + 6)
+        (cdh_flag,) = struct.unpack_from("<H", raw_enc, cdh_enc + 8)
+        struct.pack_into("<H", raw_enc, lfh_enc + 6, lfh_flag | 0x0001)
+        struct.pack_into("<H", raw_enc, cdh_enc + 8, cdh_flag | 0x0001)
+        encrypted_3mf.write_bytes(bytes(raw_enc))
+
+        with zipfile.ZipFile(encrypted_3mf, "r") as zf, pytest.raises(RuntimeError):
+            zf.open("Metadata/project_settings.config", "r")
+
+        extracted_enc, warning_enc = read_3mf_settings(encrypted_3mf)
+        assert extracted_enc == {}
+        assert warning_enc == f"Unsupported or encrypted .3mf zip entry: {encrypted_3mf.name}"
+
+        rc_enc = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(encrypted_3mf),
+            ]
+        )
+        assert rc_enc == 0
+        out_enc = capsys.readouterr().out
+        assert (
+            f".3mf warning: Unsupported or encrypted .3mf zip entry: {encrypted_3mf.name}"
+            in out_enc
+        )
+
+        # 2. Unsupported compression method (99) raises NotImplementedError in zipfile
+        unsupported_3mf = tmp_path / "unsupported_method.3mf"
+        _write_synthetic_3mf(unsupported_3mf, settings={"gcode_flavor": "Klipper"})
+        raw_unsup = bytearray(unsupported_3mf.read_bytes())
+        lfh_unsup = raw_unsup.find(b"PK\x03\x04")
+        cdh_unsup = raw_unsup.find(b"PK\x01\x02")
+        assert lfh_unsup != -1 and cdh_unsup != -1
+        struct.pack_into("<H", raw_unsup, lfh_unsup + 8, 99)
+        struct.pack_into("<H", raw_unsup, cdh_unsup + 10, 99)
+        unsupported_3mf.write_bytes(bytes(raw_unsup))
+
+        with zipfile.ZipFile(unsupported_3mf, "r") as zf, pytest.raises(NotImplementedError):
+            zf.open("Metadata/project_settings.config", "r")
+
+        extracted_unsup, warning_unsup = read_3mf_settings(unsupported_3mf)
+        assert extracted_unsup == {}
+        assert warning_unsup == (f"Unsupported or encrypted .3mf zip entry: {unsupported_3mf.name}")
+
+        rc_unsup = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(unsupported_3mf),
+            ]
+        )
+        assert rc_unsup == 0
+        out_unsup = capsys.readouterr().out
+        assert (
+            f".3mf warning: Unsupported or encrypted .3mf zip entry: {unsupported_3mf.name}"
+            in out_unsup
+        )
+
+        # 3. Corrupted LZMA stream raises lzma.LZMAError in zipfile
+        corrupt_lzma_3mf = tmp_path / "corrupt_lzma.3mf"
+        payload = b'{"layer_height":"0.2","gcode_flavor":"Klipper","wall_loops":"3"}' * 4
+        with zipfile.ZipFile(corrupt_lzma_3mf, "w", compression=zipfile.ZIP_LZMA) as zf:
+            zf.writestr("Metadata/project_settings.config", payload)
+
+        raw_lzma = bytearray(corrupt_lzma_3mf.read_bytes())
+        lfh_lzma = raw_lzma.find(b"PK\x03\x04")
+        cdh_lzma = raw_lzma.find(b"PK\x01\x02")
+        assert lfh_lzma != -1 and cdh_lzma != -1
+        fname_len, extra_len = struct.unpack("<HH", raw_lzma[lfh_lzma + 26 : lfh_lzma + 30])
+        data_start = lfh_lzma + 30 + fname_len + extra_len
+        assert cdh_lzma > data_start + 8
+        for idx in range(data_start + 4, cdh_lzma):
+            raw_lzma[idx] ^= 0xFF
+        corrupt_lzma_3mf.write_bytes(bytes(raw_lzma))
+
+        with zipfile.ZipFile(corrupt_lzma_3mf, "r") as zf, pytest.raises(lzma.LZMAError):
+            zf.read("Metadata/project_settings.config")
+
+        extracted_lzma, warning_lzma = read_3mf_settings(corrupt_lzma_3mf)
+        assert extracted_lzma == {}
+        assert warning_lzma == (f"Invalid or corrupted .3mf zip archive: {corrupt_lzma_3mf.name}")
+
+        rc_lzma = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(corrupt_lzma_3mf),
+            ]
+        )
+        assert rc_lzma == 0
+        out_lzma = capsys.readouterr().out
+        assert (
+            f".3mf warning: Invalid or corrupted .3mf zip archive: {corrupt_lzma_3mf.name}"
+            in out_lzma
+        )
 
     def test_rejects_oversized_deflated_settings_entry(self, tmp_path: Path) -> None:
         oversized_3mf = tmp_path / "oversized.3mf"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import lzma
 import re
 import zipfile
 import zlib
@@ -108,8 +109,10 @@ def read_3mf_settings(path: Path | str) -> tuple[dict[str, Any], str | None]:
                     "Metadata/project_settings.config exceeds maximum allowed size "
                     f"({_MAX_3MF_SETTINGS_BYTES} bytes)",
                 )
-    except (zipfile.BadZipFile, zlib.error, EOFError):
+    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError):
         return ({}, f"Invalid or corrupted .3mf zip archive: {archive_path.name}")
+    except RuntimeError:  # Also catches NotImplementedError for unsupported compression methods
+        return ({}, f"Unsupported or encrypted .3mf zip entry: {archive_path.name}")
 
     try:
         decoded = json.loads(raw_bytes.decode("utf-8-sig"))
