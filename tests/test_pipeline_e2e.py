@@ -517,7 +517,13 @@ class TestCli:
         assert "Malformed or excessively nested configuration JSON" in captured.err
         assert not out.exists()
 
-    @pytest.mark.parametrize("oversized_value", [10**309, -(10**309)])
+    @pytest.mark.parametrize(
+        "oversized_value",
+        [
+            pytest.param(10**309, id="10**309"),
+            pytest.param(-(10**309), id="-10**309"),
+        ],
+    )
     def test_cli_oversized_integer_in_config_returns_clean_error(
         self,
         tmp_path: Path,

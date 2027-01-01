@@ -424,7 +424,13 @@ def test_recursion_error_on_nested_json_returns_recoverable_error(
     assert target.read_bytes() == orig
 
 
-@pytest.mark.parametrize("oversized_value", [10**309, -(10**309)])
+@pytest.mark.parametrize(
+    "oversized_value",
+    [
+        pytest.param(10**309, id="10**309"),
+        pytest.param(-(10**309), id="-10**309"),
+    ],
+)
 def test_oversized_integer_in_plugin_config_returns_recoverable_error(
     mock_orca: types.SimpleNamespace,
     tmp_path: Path,
@@ -438,7 +444,8 @@ def test_oversized_integer_in_plugin_config_returns_recoverable_error(
     res = cap.execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(target)))
     assert res.kind == "failure"
     assert res.error_code is _FakePluginResult.RecoverableError
-    assert "solid_flow_mult" in res.message
-    assert "must be finite and within" in res.message
-    assert "0000000000" not in res.message
+    assert (
+        res.message
+        == "HullGuard recoverable error: solid_flow_mult must be finite and within [0.75, 1.0]"
+    )
     assert target.read_bytes() == orig
