@@ -47,6 +47,45 @@ def _write_synthetic_3mf(
             zf.writestr("3D/3dmodel.model", "<model />")
 
 
+def _assert_3mf_warning(
+    archive: Path,
+    expected_warning: str,
+    capsys: pytest.CaptureFixture[str],
+    *,
+    check_json: bool = False,
+) -> None:
+    extracted, warning = read_3mf_settings(archive)
+    assert extracted == {}
+    assert warning == expected_warning
+
+    rc = cli_main(
+        [
+            "--inspect",
+            str(FIXTURES_DIR / "benchy_klipper.gcode"),
+            "--3mf",
+            str(archive),
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert f".3mf warning: {expected_warning}" in out
+
+    if check_json:
+        rc_json = cli_main(
+            [
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+                "--3mf",
+                str(archive),
+                "--json",
+            ]
+        )
+        assert rc_json == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["project_settings"] == {}
+        assert payload["project_settings_warning"] == expected_warning
+
+
 class TestDiagnoseLayerFlowMultipliers:
     def test_parity_and_reason_labels(self) -> None:
         cfg = HullGuardConfig(
@@ -178,6 +217,115 @@ class TestRead3mfSettings:
         assert rc_eof == 0
         out_eof = capsys.readouterr().out
         assert f".3mf warning: Invalid or corrupted .3mf zip archive: {eof_3mf.name}" in out_eof
+
+    def test_encrypted_3mf_entry_returns_warning_without_raising(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        encrypted_3mf = tmp_path / "encrypted.3mf"
+        _write_synthetic_3mf(encrypted_3mf, settings={"gcode_flavor": "Klipper"})
+        raw_enc = bytearray(encrypted_3mf.read_bytes())
+        lfh_enc = raw_enc.find(b"PK\x03\x04")
+        cdh_enc = raw_enc.find(b"PK\x01\x02")
+        assert lfh_enc != -1 and cdh_enc != -1
+        (lfh_flag,) = struct.unpack_from("<H", raw_enc, lfh_enc + 6)
+        (cdh_flag,) = struct.unpack_from("<H", raw_enc, cdh_enc + 8)
+        struct.pack_into("<H", raw_enc, lfh_enc + 6, lfh_flag | 0x0001)
+        struct.pack_into("<H", raw_enc, cdh_enc + 8, cdh_flag | 0x0001)
+        encrypted_3mf.write_bytes(bytes(raw_enc))
+
+        with zipfile.ZipFile(encrypted_3mf, "r") as zf, pytest.raises(RuntimeError):
+            zf.open("Metadata/project_settings.config", "r")
+
+        _assert_3mf_warning(
+            encrypted_3mf,
+            f"Unsupported or encrypted .3mf zip entry: {encrypted_3mf.name}",
+            capsys,
+            check_json=True,
+        )
+
+    def test_unsupported_zip_extract_version_returns_warning_without_raising(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        version_3mf = tmp_path / "extract_version_70.3mf"
+        _write_synthetic_3mf(version_3mf, settings={"gcode_flavor": "Klipper"})
+        raw_zip = bytearray(version_3mf.read_bytes())
+        cdh_pos = raw_zip.find(b"PK\x01\x02")
+        assert cdh_pos != -1
+        # Central directory extract_version is a 1-byte unsigned integer at offset +6 (70 = v7.0).
+        raw_zip[cdh_pos + 6] = 70
+        version_3mf.write_bytes(bytes(raw_zip))
+
+        with pytest.raises(NotImplementedError):
+            zipfile.ZipFile(version_3mf, "r")
+
+        _assert_3mf_warning(
+            version_3mf,
+            f"Unsupported or encrypted .3mf zip entry: {version_3mf.name}",
+            capsys,
+            check_json=True,
+        )
+
+    @pytest.mark.parametrize(
+        ("method_id", "compression"),
+        [
+            (zipfile.ZIP_BZIP2, zipfile.ZIP_BZIP2),
+            (zipfile.ZIP_LZMA, zipfile.ZIP_LZMA),
+            (93, getattr(zipfile, "ZIP_ZSTANDARD", None)),
+            (99, None),
+        ],
+        ids=["bzip2", "lzma", "zstd", "method_99"],
+    )
+    def test_unsupported_compression_method_returns_warning_without_raising(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        method_id: int,
+        compression: int | None,
+    ) -> None:
+        archive = tmp_path / f"unsupported_method_{method_id}.3mf"
+        payload = b'{"layer_height":"0.2","gcode_flavor":"Klipper","wall_loops":"3"}' * 4
+        if compression is not None:
+            with zipfile.ZipFile(archive, "w", compression=compression) as zf:
+                zf.writestr("Metadata/project_settings.config", payload)
+        else:
+            _write_synthetic_3mf(archive, settings={"gcode_flavor": "Klipper"})
+            raw_zip = bytearray(archive.read_bytes())
+            lfh_pos = raw_zip.find(b"PK\x03\x04")
+            cdh_pos = raw_zip.find(b"PK\x01\x02")
+            assert lfh_pos != -1 and cdh_pos != -1
+            struct.pack_into("<H", raw_zip, lfh_pos + 8, method_id)
+            struct.pack_into("<H", raw_zip, cdh_pos + 10, method_id)
+            archive.write_bytes(bytes(raw_zip))
+
+        with zipfile.ZipFile(archive, "r") as zf:
+            assert zf.getinfo("Metadata/project_settings.config").compress_type == method_id
+            if method_id == 99:
+                with pytest.raises(NotImplementedError):
+                    zf.open("Metadata/project_settings.config", "r")
+
+        _assert_3mf_warning(
+            archive,
+            f"Unsupported or encrypted .3mf zip entry: {archive.name}",
+            capsys,
+            check_json=(method_id == 93),
+        )
+
+    def test_missing_and_unreadable_3mf_propagate_os_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        missing_3mf = tmp_path / "missing.3mf"
+        with pytest.raises(FileNotFoundError):
+            read_3mf_settings(missing_3mf)
+
+        unreadable_3mf = tmp_path / "unreadable.3mf"
+        _write_synthetic_3mf(unreadable_3mf, settings={"gcode_flavor": "Klipper"})
+
+        def _raise_permission_error(*args: object, **kwargs: object) -> zipfile.ZipFile:
+            raise PermissionError("Permission denied")
+
+        monkeypatch.setattr(zipfile, "ZipFile", _raise_permission_error)
+        with pytest.raises(PermissionError):
+            read_3mf_settings(unreadable_3mf)
 
     def test_rejects_oversized_deflated_settings_entry(self, tmp_path: Path) -> None:
         oversized_3mf = tmp_path / "oversized.3mf"
