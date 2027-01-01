@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import lzma
 import re
 import zipfile
 import zlib
@@ -94,6 +93,8 @@ def read_3mf_settings(path: Path | str) -> tuple[dict[str, Any], str | None]:
                 return ({}, "Metadata/project_settings.config not found in .3mf archive")
 
             info = zf.getinfo(target_name)
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                return ({}, f"Unsupported or encrypted .3mf zip entry: {archive_path.name}")
             if info.file_size > _MAX_3MF_SETTINGS_BYTES:
                 return (
                     {},
@@ -101,17 +102,21 @@ def read_3mf_settings(path: Path | str) -> tuple[dict[str, Any], str | None]:
                     f"({_MAX_3MF_SETTINGS_BYTES} bytes)",
                 )
 
-            with zf.open(info, "r") as member:
-                raw_bytes = member.read(_MAX_3MF_SETTINGS_BYTES + 1)
+            try:
+                with zf.open(info, "r") as member:
+                    raw_bytes = member.read(_MAX_3MF_SETTINGS_BYTES + 1)
+            except RuntimeError:
+                return ({}, f"Unsupported or encrypted .3mf zip entry: {archive_path.name}")
+
             if len(raw_bytes) > _MAX_3MF_SETTINGS_BYTES:
                 return (
                     {},
                     "Metadata/project_settings.config exceeds maximum allowed size "
                     f"({_MAX_3MF_SETTINGS_BYTES} bytes)",
                 )
-    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError):
+    except (zipfile.BadZipFile, zlib.error, EOFError):
         return ({}, f"Invalid or corrupted .3mf zip archive: {archive_path.name}")
-    except RuntimeError:  # Also catches NotImplementedError for unsupported compression methods
+    except NotImplementedError:
         return ({}, f"Unsupported or encrypted .3mf zip entry: {archive_path.name}")
 
     try:
