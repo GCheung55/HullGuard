@@ -10,6 +10,7 @@ import struct
 import zipfile
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -416,20 +417,22 @@ class TestRead3mfSettings:
         assert "exceeds maximum allowed size" in warning_over
 
     @pytest.mark.parametrize(
-        ("label", "payload"),
-        [
-            ("nested_arrays", (("[" * 200_000) + ("]" * 200_000)).encode("utf-8")),
-            ("nested_objects", (('{"a":' * 200_000) + "{}" + ("}" * 200_000)).encode("utf-8")),
-        ],
-        ids=["nested_arrays", "nested_objects"],
+        "label",
+        ["nested_arrays", "nested_objects", "alternating_containers"],
     )
     def test_rejects_deeply_nested_json_without_recursion_error(
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
         label: str,
-        payload: bytes,
     ) -> None:
+        if label == "nested_arrays":
+            payload = (("[" * 200_000) + ("]" * 200_000)).encode("utf-8")
+        elif label == "nested_objects":
+            payload = (('{"a":' * 200_000) + "{}" + ("}" * 200_000)).encode("utf-8")
+        else:
+            payload = (('[{"a":' * 100_000) + "0" + ("}]" * 100_000)).encode("utf-8")
+
         with pytest.raises(RecursionError):
             json.loads(payload.decode("utf-8"))
 
@@ -437,16 +440,11 @@ class TestRead3mfSettings:
         with zipfile.ZipFile(nested_3mf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("Metadata/project_settings.config", payload)
 
-        def _assert_parse_recursion_warning(msg: str | None) -> None:
-            assert msg is not None
-            assert msg.startswith("Unable to parse Metadata/project_settings.config:")
-            assert any(term in msg.lower() for term in ("recursion", "stack overflow"))
-            assert "[[[[" not in msg
-            assert '{"a":' not in msg
-
-        extracted, warning = read_3mf_settings(nested_3mf)
-        assert extracted == {}
-        _assert_parse_recursion_warning(warning)
+        expected_warning = (
+            "Unable to parse Metadata/project_settings.config: "
+            "Malformed or excessively nested configuration JSON"
+        )
+        _assert_3mf_warning(nested_3mf, expected_warning, capsys, check_json=True)
 
         rc_text = cli_main(
             [
@@ -458,29 +456,51 @@ class TestRead3mfSettings:
         )
         assert rc_text == 0
         text_out = capsys.readouterr().out
-        warning_lines = [
-            line.removeprefix(".3mf warning: ")
-            for line in text_out.splitlines()
-            if line.startswith(".3mf warning: ")
-        ]
-        assert len(warning_lines) == 1
-        _assert_parse_recursion_warning(warning_lines[0])
         for line in text_out.splitlines():
             assert all(not (0x00 <= ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F) for ch in line)
 
-        rc_json = cli_main(
-            [
-                "--inspect",
-                str(FIXTURES_DIR / "benchy_klipper.gcode"),
-                "--3mf",
-                str(nested_3mf),
-                "--json",
-            ]
+    def test_handles_monkeypatched_recursion_error_deterministically(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        archive = tmp_path / "monkeypatched_recursion.3mf"
+        _write_synthetic_3mf(archive, settings={"gcode_flavor": "Klipper"})
+
+        def _raise_recursion_error(*args: object, **kwargs: object) -> object:
+            raise RecursionError("Stack overflow (used 1234 kB)")
+
+        monkeypatch.setattr(
+            inspector_module,
+            "json",
+            SimpleNamespace(loads=_raise_recursion_error),
         )
-        assert rc_json == 0
-        report = json.loads(capsys.readouterr().out)
-        assert report["project_settings"] == {}
-        _assert_parse_recursion_warning(report["project_settings_warning"])
+
+        expected_warning = (
+            "Unable to parse Metadata/project_settings.config: "
+            "Malformed or excessively nested configuration JSON"
+        )
+        _assert_3mf_warning(archive, expected_warning, capsys, check_json=True)
+
+    def test_rejects_oversized_integer_literal_value_error(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        oversized_int_payload = b'{"layer_height": ' + (b"9" * 5_000) + b"}"
+        with pytest.raises(ValueError, match="Exceeds the limit"):
+            json.loads(oversized_int_payload.decode("utf-8"))
+
+        archive = tmp_path / "oversized_int.3mf"
+        _write_synthetic_3mf(archive, raw_config=oversized_int_payload)
+
+        extracted, warning = read_3mf_settings(archive)
+        assert extracted == {}
+        assert warning is not None
+        assert warning.startswith("Unable to parse Metadata/project_settings.config:")
+        assert "Exceeds the limit" in warning
+        _assert_3mf_warning(archive, warning, capsys, check_json=True)
 
 
 class TestInspectGcodeFile:
