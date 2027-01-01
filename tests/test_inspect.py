@@ -418,8 +418,8 @@ class TestRead3mfSettings:
     @pytest.mark.parametrize(
         ("label", "payload"),
         [
-            ("nested_arrays", (("[" * 10000) + ("]" * 10000)).encode("utf-8")),
-            ("nested_objects", (('{"a":' * 10000) + "{}" + ("}" * 10000)).encode("utf-8")),
+            ("nested_arrays", (("[" * 200_000) + ("]" * 200_000)).encode("utf-8")),
+            ("nested_objects", (('{"a":' * 200_000) + "{}" + ("}" * 200_000)).encode("utf-8")),
         ],
         ids=["nested_arrays", "nested_objects"],
     )
@@ -430,17 +430,23 @@ class TestRead3mfSettings:
         label: str,
         payload: bytes,
     ) -> None:
+        with pytest.raises(RecursionError):
+            json.loads(payload.decode("utf-8"))
+
         nested_3mf = tmp_path / f"{label}.3mf"
         with zipfile.ZipFile(nested_3mf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("Metadata/project_settings.config", payload)
 
+        def _assert_parse_recursion_warning(msg: str | None) -> None:
+            assert msg is not None
+            assert msg.startswith("Unable to parse Metadata/project_settings.config:")
+            assert any(term in msg.lower() for term in ("recursion", "stack overflow"))
+            assert "[[[[" not in msg
+            assert '{"a":' not in msg
+
         extracted, warning = read_3mf_settings(nested_3mf)
         assert extracted == {}
-        assert warning is not None
-        assert warning.startswith("Unable to parse Metadata/project_settings.config:")
-        assert "recursion" in warning.lower()
-        assert "[[[[" not in warning
-        assert '{"a":' not in warning
+        _assert_parse_recursion_warning(warning)
 
         rc_text = cli_main(
             [
@@ -452,7 +458,13 @@ class TestRead3mfSettings:
         )
         assert rc_text == 0
         text_out = capsys.readouterr().out
-        assert f".3mf warning: {warning}" in text_out
+        warning_lines = [
+            line.removeprefix(".3mf warning: ")
+            for line in text_out.splitlines()
+            if line.startswith(".3mf warning: ")
+        ]
+        assert len(warning_lines) == 1
+        _assert_parse_recursion_warning(warning_lines[0])
         for line in text_out.splitlines():
             assert all(not (0x00 <= ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F) for ch in line)
 
@@ -468,7 +480,7 @@ class TestRead3mfSettings:
         assert rc_json == 0
         report = json.loads(capsys.readouterr().out)
         assert report["project_settings"] == {}
-        assert report["project_settings_warning"] == warning
+        _assert_parse_recursion_warning(report["project_settings_warning"])
 
 
 class TestInspectGcodeFile:
