@@ -1597,13 +1597,14 @@ class TestRegexFastPath:
             "G2 X0.0 Y0.0 I3.0 J0.0 E0.75 F3000\n",  # relative full-circle I/J
             "G3 X0.0 Y0.0 R3.0 E0.5\n",  # relative full-circle R
             "G0 X-5.0 Y2.5 E0.25\n",  # G0 with E updates in_e only
-            # Non-matching lines interleaved (comments, tabs, lowercase, scientific, leading +)
+            # Non-matching lines (comments, tabs, lowercase, leading +, scientific, Z-axis)
             "G1 X10 Y0 E1.0 ; inline comment\n",
             "G1\tX5\tY0\tE0.5\n",
             "G1 x5 y0 e0.5\n",
             "G1 X+5 Y0 E0.5\n",
             "G1 X1e1 Y0 E5e-1\n",
             "G1 X5 Y0 Z0.4 E0.5\n",
+            # Matching lines with CRLF and no trailing newline
             "G1 X5 Y0 E0.5\r\n",
             "G1 X5 Y0 E0.5",
         ]
