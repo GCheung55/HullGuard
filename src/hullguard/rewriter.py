@@ -15,6 +15,7 @@ from hullguard.models import (
     RewriteState,
 )
 from hullguard.parser import (
+    FLOAT_PATTERN,
     ParsedLine,
     is_layer_change_line,
     is_thumbnail_end_line,
@@ -27,6 +28,21 @@ _E_PARAM_RE: re.Pattern[str] = re.compile(
     r"(?<=\s)E([^\s*]+)",
     re.IGNORECASE,
 )
+_FAST_NUM_PAT = FLOAT_PATTERN.replace(r"\d+", r"\d++").replace(r"\d*", r"\d*+")
+_FAST_NON_E_PARAM = rf"[ \t]+[A-DF-Za-df-z]{_FAST_NUM_PAT}"
+_FAST_MOTION_VALID_RE: re.Pattern[str] = re.compile(
+    rf"[ \t]*G[0-3](?:[ \t]+[A-Za-z]{_FAST_NUM_PAT})*(?:[ \t]*\*\d++)?[ \t]*(?:\r?\n)?\Z",
+    re.ASCII,
+)
+_FAST_MOTION_SINGLE_E_RE: re.Pattern[str] = re.compile(
+    rf"[ \t]*G[0-3](?:{_FAST_NON_E_PARAM})*[ \t]+[Ee]({_FAST_NUM_PAT})"
+    rf"(?:{_FAST_NON_E_PARAM})*(?:[ \t]*\*\d++)?[ \t]*(?:\r?\n)?\Z",
+    re.ASCII,
+)
+# Upper bound on code_part length for the C-regex fast path: any matched decimal
+# literal without an exponent has < 256 digits (well below the IEEE-754 float64
+# overflow bound ~1.8e308), so float(...) is guaranteed strictly finite.
+_FAST_MOTION_REGEX_MAX_LEN = 256
 _PARAM_RE_CACHE: dict[str, re.Pattern[str]] = {"E": _E_PARAM_RE}
 _INF = math.inf
 
@@ -273,6 +289,14 @@ def _validate_fast_motion_params(
     appears; duplicate ``E`` tokens return ``(False, None)`` so the caller falls back
     to ``parse_line()``.
     """
+    if len(code_part) < _FAST_MOTION_REGEX_MAX_LEN:
+        if not need_e or ("E" not in code_part and "e" not in code_part):
+            if _FAST_MOTION_VALID_RE.match(code_part) is not None:
+                return (True, None)
+        else:
+            match = _FAST_MOTION_SINGLE_E_RE.match(code_part)
+            if match is not None:
+                return (True, float(match.group(1)))
     valid, e_val, _, _ = _scan_fast_motion_params(code_part, need_e=need_e)
     return (valid, e_val)
 
@@ -286,13 +310,25 @@ def _shift_e_token_fast(
     """Shift a single canonical E token in ``code_part`` (prefix of ``raw_line``) by ``e_offset``.
 
     Returns the rewritten line when all parameters are valid and a single finite E parameter
-    token is found and shifted, or ``None`` when the line has missing, duplicate, malformed,
-    or non-finite parameters and should fall back to ``parse_line``.
+    token is found and shifted to a finite value, or ``None`` when the line has missing,
+    duplicate, malformed, or non-finite parameters and should fall back to ``parse_line``.
     """
-    valid, e_val, e_start, e_end = _scan_fast_motion_params(code_part, need_e=True)
-    if not valid or e_val is None:
-        return None
+    e_val: float | None = None
+    e_start = -1
+    e_end = -1
+    if len(code_part) < _FAST_MOTION_REGEX_MAX_LEN:
+        match = _FAST_MOTION_SINGLE_E_RE.match(code_part)
+        if match is not None:
+            e_val = float(match.group(1))
+            e_start = match.start(1) - 1
+            e_end = match.end(1)
+    if e_val is None:
+        valid, e_val, e_start, e_end = _scan_fast_motion_params(code_part, need_e=True)
+        if not valid or e_val is None:
+            return None
     shifted = e_val + e_offset
+    if not (-_INF < shifted < _INF):
+        return None
     if -1e-9 < shifted < 1e-9:
         shifted = 0.0
     return f"{raw_line[:e_start]}E{shifted:.5f}{raw_line[e_end:]}"
@@ -499,8 +535,16 @@ def _try_passthrough_or_shift_motion(
     e_offset: float,
     needs_rel_e_track: bool,
     local_g92_mode: bool,
+    assume_validated: bool = False,
 ) -> str | None:
-    """Validate, optionally shift ``E``, and record lazy motion state for a fast-path move."""
+    """Validate, optionally shift ``E``, and record lazy motion state for a fast-path move.
+
+    When ``assume_validated`` is ``True``, per-token validation on plain passthrough moves is
+    skipped (assuming the caller already ran Pass-1 validation on the exact same stream),
+    except when ``has_offset`` (with ``E``), ``needs_rel_e_track``, or a line containing
+    ``E``/``e`` with no ASCII space/tab-prefixed ``E``/``e`` token requires full validation
+    or fallback to ``parse_line()``.
+    """
     semi_idx = line.find(";")
     code_part = line[:semi_idx] if semi_idx >= 0 else line
     space_e_pos = code_part.find(" E")
@@ -520,7 +564,7 @@ def _try_passthrough_or_shift_motion(
                 return None
             if rel_e_val is not None:
                 lazy.rel_e_accum += rel_e_val
-        else:
+        elif not assume_validated or (not has_e and ("E" in code_part or "e" in code_part)):
             valid, _ = _validate_fast_motion_params(code_part)
             if not valid:
                 return None
@@ -543,8 +587,29 @@ def rewrite_stream(
     version: str,
     line_ending: str = "\n",
     counters: RewriteCounters | None = None,
+    *,
+    assume_validated: bool = False,
 ) -> Iterator[str]:
-    """Stream G-code lines in Pass 2, applying internal solid-infill flow attenuation."""
+    """Stream G-code lines in Pass 2, applying internal solid-infill flow attenuation.
+
+    Args:
+        lines: Input G-code line iterable.
+        layer_stats: Per-layer statistics collected during Pass 1.
+        flagged_layers: Set of flagged layer indices or mapping of layer index to flow multiplier.
+        cfg: HullGuard configuration.
+        version: HullGuard version string embedded in the sentinel comment.
+        line_ending: Line ending sequence used for injected comments and ``G92`` resync lines.
+        counters: Optional mutable counters object updated in place.
+        assume_validated: Opt-in fast path for callers (such as ``process_gcode_file``) that
+            guarantee the exact same stream has already passed full Pass-1 motion validation
+            and has not been modified since. When ``True``, redundant per-token validation is
+            skipped on plain passthrough ``G0``-``G3`` moves; otherwise malformed or non-finite
+            tokens on passthrough moves would bypass validation silently. Moves requiring ``E``
+            offset shifting (``has_offset=True`` with ``E``), relative ``E`` tracking
+            (``needs_rel_e_track=True``), or lines containing ``E``/``e`` with no ASCII
+            space/tab-prefixed ``E``/``e`` token still undergo full validation. Defaults to
+            ``False``.
+    """
     machine = GCodeStateMachine(track_output_e=True)
     state = machine.state
     layer_idx = -1
@@ -631,6 +696,7 @@ def rewrite_stream(
                         e_offset=e_offset,
                         needs_rel_e_track=needs_rel_e_track,
                         local_g92_mode=local_g92_mode,
+                        assume_validated=assume_validated,
                     )
                     if out_line is None:
                         fallback_line = cur_line
@@ -720,6 +786,7 @@ def rewrite_stream(
                         e_offset=e_offset,
                         needs_rel_e_track=needs_rel_e_track,
                         local_g92_mode=local_g92_mode,
+                        assume_validated=assume_validated,
                     )
                     if out_line is None:
                         fallback_line = cur_line
@@ -793,6 +860,7 @@ def rewrite_stream(
                         e_offset=e_offset,
                         needs_rel_e_track=needs_rel_e_track,
                         local_g92_mode=local_g92_mode,
+                        assume_validated=assume_validated,
                     )
                     if out_line is not None:
                         last_yielded = out_line

@@ -142,6 +142,7 @@ def process_gcode_file(
                 version=__version__,
                 line_ending=line_ending,
                 counters=counters,
+                assume_validated=True,
             )
         )
 
