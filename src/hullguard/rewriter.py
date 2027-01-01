@@ -541,8 +541,9 @@ def _try_passthrough_or_shift_motion(
 
     When ``assume_validated`` is ``True``, per-token validation on plain passthrough moves is
     skipped (assuming the caller already ran Pass-1 validation on the exact same stream),
-    except when ``has_offset`` (with ``E``), ``needs_rel_e_track``, or an ``E``/``e`` character
-    without an ASCII space/tab prefix requires full validation or fallback to ``parse_line()``.
+    except when ``has_offset`` (with ``E``), ``needs_rel_e_track``, or a line containing
+    ``E``/``e`` with no ASCII space/tab-prefixed ``E``/``e`` token requires full validation
+    or fallback to ``parse_line()``.
     """
     semi_idx = line.find(";")
     code_part = line[:semi_idx] if semi_idx >= 0 else line
@@ -604,9 +605,10 @@ def rewrite_stream(
             and has not been modified since. When ``True``, redundant per-token validation is
             skipped on plain passthrough ``G0``-``G3`` moves; otherwise malformed or non-finite
             tokens on passthrough moves would bypass validation silently. Moves requiring ``E``
-            offset shifting (``has_offset=True``), relative ``E`` tracking
-            (``needs_rel_e_track=True``), or non-space/tab-prefixed ``E``/``e`` tokens still
-            undergo full validation. Defaults to ``False``.
+            offset shifting (``has_offset=True`` with ``E``), relative ``E`` tracking
+            (``needs_rel_e_track=True``), or lines containing ``E``/``e`` with no ASCII
+            space/tab-prefixed ``E``/``e`` token still undergo full validation. Defaults to
+            ``False``.
     """
     machine = GCodeStateMachine(track_output_e=True)
     state = machine.state

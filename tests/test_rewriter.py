@@ -2412,6 +2412,7 @@ class TestFastMotionRegexAndAssumeValidated:
             shift("G1 X10 Y20 E1.0\n", "G1 X10 Y20 E1.0\n", -1.0 - 1e-11) == "G1 X10 Y20 E0.00000\n"
         )
         assert shift("G1 X10 E2.5   \r\n", "G1 X10 E2.5   \r\n", 0.5) == "G1 X10 E3.00000   \r\n"
+        assert shift("G1 X10 E1.0\n", "G1 X10 E1.0\n", float("inf")) is None
 
         # Direct regex hits in _validate_fast_motion_params (including exact len == 255)
         line_255 = f"G1 {' ' * (255 - len('G1 X10 E1.5\n'))}X10 E1.5\n"
