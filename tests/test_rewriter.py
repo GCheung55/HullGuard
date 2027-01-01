@@ -2385,6 +2385,63 @@ class TestFastMotionRegexAndAssumeValidated:
         # Canonical need_e=True line without E hits VALID_RE shortcut
         assert _validate_fast_motion_params("G0 X10 Y20 F3000\n", need_e=True) == (True, None)
 
+    def test_regex_fast_path_hits_without_scanner_fallback(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.rewriter as rewriter_mod
+
+        scanner_calls: list[str] = []
+        orig_scan = rewriter_mod._scan_fast_motion_params
+
+        def spy_scan(
+            code_part: str, *, need_e: bool = False
+        ) -> tuple[bool, float | None, int, int]:
+            scanner_calls.append(code_part)
+            return orig_scan(code_part, need_e=need_e)
+
+        monkeypatch.setattr(rewriter_mod, "_scan_fast_motion_params", spy_scan)
+
+        validate = rewriter_mod._validate_fast_motion_params
+        shift = rewriter_mod._shift_e_token_fast
+
+        # Direct regex hits in _shift_e_token_fast (must NOT invoke Python scanner)
+        assert shift("G1 X10 Y20 e1.5\n", "G1 X10 Y20 e1.5\n", 2.0) == "G1 X10 Y20 E3.50000\n"
+        assert shift("G1 X10 E5.0*42\n", "G1 X10 E5.0*42\n", -1.0) == "G1 X10 E4.00000*42\n"
+        assert shift("  G1 X10 E5.0\n", "  G1 X10 E5.0\n", -1.0) == "  G1 X10 E4.00000\n"
+        assert (
+            shift("G1 X10 Y20 E1.0\n", "G1 X10 Y20 E1.0\n", -1.0 - 1e-11) == "G1 X10 Y20 E0.00000\n"
+        )
+        assert shift("G1 X10 E2.5   \r\n", "G1 X10 E2.5   \r\n", 0.5) == "G1 X10 E3.00000   \r\n"
+
+        # Direct regex hits in _validate_fast_motion_params (including exact len == 255)
+        line_255 = f"G1 {' ' * (255 - len('G1 X10 E1.5\n'))}X10 E1.5\n"
+        assert len(line_255) == 255
+        assert validate(line_255) == (True, None)
+        assert validate(line_255, need_e=True) == (True, 1.5)
+        assert validate("G1 X10 Y20 E3.5 F1200\n") == (True, None)
+        assert validate("G1 X10 Y20 e3.25\n", need_e=True) == (True, 3.25)
+        assert validate("G0 X10 Y20 F9000\n", need_e=True) == (True, None)
+        assert scanner_calls == []
+
+        # Exact len == 256 falls back to Python scanner
+        line_256 = f"G1 {' ' * (256 - len('G1 X10 E1.5\n'))}X10 E1.5\n"
+        assert len(line_256) == 256
+        assert validate(line_256) == (True, None)
+        assert len(scanner_calls) == 1
+
+        # Duplicate E in _shift_e_token_fast falls back and returns None
+        assert shift("G1 X10 E1.0 E2.0\n", "G1 X10 E1.0 E2.0\n", -0.5) is None
+        assert len(scanner_calls) == 2
+
+        # Scientific-notation lines without E under need_e=True fall back cleanly
+        assert validate("G1 X1e-2 Y2\n", need_e=True) == (True, None)
+        assert validate("G1 X1e999 Y2\n", need_e=True) == (False, None)
+        assert len(scanner_calls) == 4
+
+        # Non-finite shifted E value returns None so caller falls back safely
+        assert shift("G1 X10 E1e308\n", "G1 X10 E1e308\n", 1e308) is None
+        assert len(scanner_calls) == 5
+
     def test_overlong_overflow_line_raises_value_error_in_standalone_stream(self) -> None:
         cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
         lines = [

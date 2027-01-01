@@ -598,3 +598,175 @@ class TestSinglePassPreflight:
             assert res.status is PipelineStatus.SKIPPED
             assert res.reason == expected_reason
             assert opens.count == 1, f"Expected 1 open for {target.name}, got {opens.count}"
+
+    def test_process_gcode_file_passes_assume_validated_true(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.pipeline as pipeline_mod
+
+        seen_kwargs: list[dict[str, Any]] = []
+        orig_rewrite = pipeline_mod.rewrite_stream
+
+        def spy_rewrite(*args: Any, **kwargs: Any) -> Any:
+            seen_kwargs.append(dict(kwargs))
+            return orig_rewrite(*args, **kwargs)
+
+        monkeypatch.setattr(pipeline_mod, "rewrite_stream", spy_rewrite)
+
+        target = tmp_path / "benchy_klipper.gcode"
+        shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+
+        res = process_gcode_file(target, HullGuardConfig())
+        assert res.status is PipelineStatus.APPLIED
+        assert len(seen_kwargs) == 1
+        assert seen_kwargs[0].get("assume_validated") is True
+
+    @pytest.mark.parametrize(
+        "weird_move",
+        [
+            "  G1 X20 Y0\vE70.0\n",
+            "  G1 X20 Y0\fE70.0\n",
+            "  G1 X20 Y0\u00a0E70.0\n",
+            "G1\tX20\tY0\vE70.0\n",
+            "G1\tX20\tY0\u00a0E70.0\n",
+            "G1 X20 Y0\vE70.0*42\n",
+        ],
+    )
+    def test_non_space_tab_whitespace_before_e_offset_propagate_e2e(
+        self, tmp_path: Path, weird_move: str
+    ) -> None:
+        from hullguard.analyzer import analyze_file_pass1
+        from hullguard.rewriter import rewrite_stream
+        from hullguard.solver import compute_layer_flow_multipliers
+
+        gcode_text = (
+            "; HEADER_BLOCK_END\n"
+            "M82\n"
+            "G92 E0\n"
+            ";LAYER_CHANGE\n"
+            ";TYPE:Sparse infill\n"
+            "G1 X10 Y0 E10.0\n"
+            ";LAYER_CHANGE\n"
+            ";TYPE:Internal solid infill\n"
+            "G1 X20 Y0 E60.0\n"
+            ";LAYER_CHANGE\n"
+            ";TYPE:Outer wall\n"
+            f"{weird_move}"
+        )
+        src = tmp_path / "weird_ws_offset.gcode"
+        out = tmp_path / "weird_ws_offset_out.gcode"
+        src.write_text(gcode_text, encoding="utf-8")
+
+        cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
+        analysis = analyze_file_pass1(src, cfg, stop_on_sentinel=True)
+        mults = compute_layer_flow_multipliers(analysis.stats, cfg)
+        with src.open("r", encoding="utf-8-sig", newline="") as src_fh:
+            expected = "".join(
+                rewrite_stream(
+                    src_fh,
+                    analysis.stats,
+                    mults,
+                    cfg,
+                    version=__version__,
+                    line_ending=analysis.line_ending,
+                    assume_validated=False,
+                )
+            )
+
+        res = process_gcode_file(src, cfg, output_path=out)
+        assert res.status is PipelineStatus.APPLIED
+        actual = out.read_text(encoding="utf-8")
+        assert actual == expected
+        assert "E65.00000" in actual
+        assert "E70.0" not in actual
+
+    def test_non_space_tab_whitespace_before_e_local_g92_wipe_and_layer_change_e2e(
+        self, tmp_path: Path
+    ) -> None:
+        from hullguard.analyzer import analyze_file_pass1
+        from hullguard.rewriter import rewrite_stream
+        from hullguard.solver import compute_layer_flow_multipliers
+
+        cfg = HullGuardConfig(m82_resync_mode="local_g92", solid_flow_mult=0.90)
+
+        # Case 1: inside ;WIPE_START..;WIPE_END on flagged layer
+        wipe_text = (
+            "; HEADER_BLOCK_END\n"
+            "M82\n"
+            "G92 E0\n"
+            ";LAYER_CHANGE\n"
+            ";TYPE:Sparse infill\n"
+            "G1 X10 Y0 E10.0\n"
+            ";LAYER_CHANGE\n"
+            ";TYPE:Internal solid infill\n"
+            "G1 X20 Y0 E60.0\n"
+            ";WIPE_START\n"
+            "  G1 X21 Y0\vE61.0\n"
+            ";WIPE_END\n"
+            ";TYPE:Outer wall\n"
+            "G1 X30 Y0 E65.0\n"
+        )
+        wipe_src = tmp_path / "wipe_ws.gcode"
+        wipe_out = tmp_path / "wipe_ws_out.gcode"
+        wipe_src.write_text(wipe_text, encoding="utf-8")
+
+        analysis1 = analyze_file_pass1(wipe_src, cfg, stop_on_sentinel=True)
+        mults1 = compute_layer_flow_multipliers(analysis1.stats, cfg)
+        with wipe_src.open("r", encoding="utf-8-sig", newline="") as src_fh:
+            expected1 = "".join(
+                rewrite_stream(
+                    src_fh,
+                    analysis1.stats,
+                    mults1,
+                    cfg,
+                    version=__version__,
+                    line_ending=analysis1.line_ending,
+                    assume_validated=False,
+                )
+            )
+        res1 = process_gcode_file(wipe_src, cfg, output_path=wipe_out)
+        assert res1.status is PipelineStatus.APPLIED
+        actual1 = wipe_out.read_text(encoding="utf-8")
+        assert actual1 == expected1
+        assert "G92 E61.00000\n" in actual1
+        assert "G92 E60.00000\n" not in actual1
+
+        # Case 2: stale state.in_e across layer change
+        layer_text = (
+            "; HEADER_BLOCK_END\n"
+            "M82\n"
+            "G92 E0\n"
+            ";LAYER_CHANGE\n"
+            ";TYPE:Sparse infill\n"
+            "G1 X10 Y0 E5.0\n"
+            "  G1 X15 Y0\vE10.0\n"
+            ";LAYER_CHANGE\n"
+            ";TYPE:Internal solid infill\n"
+            "G1 X25 Y0 E30.0\n"
+            ";LAYER_CHANGE\n"
+            ";TYPE:Outer wall\n"
+            "G1 X30 Y0 E32.0\n"
+        )
+        layer_src = tmp_path / "layer_ws.gcode"
+        layer_out = tmp_path / "layer_ws_out.gcode"
+        layer_src.write_text(layer_text, encoding="utf-8")
+
+        analysis2 = analyze_file_pass1(layer_src, cfg, stop_on_sentinel=True)
+        mults2 = compute_layer_flow_multipliers(analysis2.stats, cfg)
+        with layer_src.open("r", encoding="utf-8-sig", newline="") as src_fh:
+            expected2 = "".join(
+                rewrite_stream(
+                    src_fh,
+                    analysis2.stats,
+                    mults2,
+                    cfg,
+                    version=__version__,
+                    line_ending=analysis2.line_ending,
+                    assume_validated=False,
+                )
+            )
+        res2 = process_gcode_file(layer_src, cfg, output_path=layer_out)
+        assert res2.status is PipelineStatus.APPLIED
+        actual2 = layer_out.read_text(encoding="utf-8")
+        assert actual2 == expected2
+        assert "G1 X25 Y0 E28.00000\n" in actual2
