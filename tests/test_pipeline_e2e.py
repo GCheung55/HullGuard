@@ -517,6 +517,50 @@ class TestCli:
         assert "Malformed or excessively nested configuration JSON" in captured.err
         assert not out.exists()
 
+    @pytest.mark.parametrize(
+        "oversized_value",
+        [
+            pytest.param(10**309, id="10**309"),
+            pytest.param(-(10**309), id="-10**309"),
+        ],
+    )
+    def test_cli_oversized_integer_in_config_returns_clean_error(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        oversized_value: int,
+    ) -> None:
+        cfg_path = tmp_path / "oversized.json"
+        cfg_path.write_text(json.dumps({"solid_flow_mult": oversized_value}), encoding="utf-8")
+
+        rc = cli_main(
+            ["--config", str(cfg_path), "--inspect", str(FIXTURES_DIR / "benchy_klipper.gcode")]
+        )
+        captured = capsys.readouterr()
+        assert rc == 1
+        assert captured.out == ""
+        assert (
+            captured.err.strip()
+            == "hullguard error: solid_flow_mult must be finite and within [0.75, 1.0]"
+        )
+
+    def test_cli_non_finite_solid_flow_mult_flag_returns_clean_error(
+        self,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        rc = cli_main(
+            [
+                "--solid-flow-mult",
+                "1e400",
+                "--inspect",
+                str(FIXTURES_DIR / "benchy_klipper.gcode"),
+            ]
+        )
+        captured = capsys.readouterr()
+        assert rc == 1
+        assert captured.out == ""
+        assert captured.err.strip() == "hullguard error: solid_flow_mult must be finite, got inf"
+
 
 class TestStreamingMemory:
     def test_streaming_memory_under_50mb_ceiling(self, tmp_path: Path) -> None:

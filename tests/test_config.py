@@ -122,6 +122,41 @@ def test_float_fields_reject_non_finite_bool_and_wrong_types(
         HullGuardConfig(**{field_name: bad_value})  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    ("field_name", "low", "high"),
+    [
+        ("min_solid_e_mm", 0.1, 10000.0),
+        ("solid_jump_ratio", 1.1, 50.0),
+        ("min_prev_sparse_e_mm", 0.0, 10000.0),
+        ("solid_flow_mult", 0.75, 1.0),
+    ],
+)
+@pytest.mark.parametrize(
+    "oversized_value",
+    [
+        pytest.param(10**309, id="10**309"),
+        pytest.param(-(10**309), id="-10**309"),
+        pytest.param(10**5000, id="10**5000"),
+        pytest.param(-(10**5000), id="-10**5000"),
+    ],
+)
+def test_float_fields_reject_oversized_integers_with_bounded_value_error(
+    field_name: str, low: float, high: float, oversized_value: int
+) -> None:
+    expected = f"{field_name} must be finite and within [{low}, {high}]"
+    kwargs: dict[str, Any] = {field_name: oversized_value}
+
+    with pytest.raises(ValueError) as direct_exc:
+        HullGuardConfig(**kwargs)
+    assert str(direct_exc.value) == expected
+    assert isinstance(direct_exc.value.__cause__, OverflowError)
+
+    with pytest.raises(ValueError) as mapping_exc:
+        HullGuardConfig.from_mapping({field_name: oversized_value})
+    assert str(mapping_exc.value) == expected
+    assert isinstance(mapping_exc.value.__cause__, OverflowError)
+
+
 @pytest.mark.parametrize("field_name", ["propagate_layers"])
 @pytest.mark.parametrize("bad_value", [True, False, 1.0, 1.5, "1", None])
 def test_int_fields_reject_bool_float_and_wrong_types(field_name: str, bad_value: object) -> None:

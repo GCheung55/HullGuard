@@ -422,3 +422,30 @@ def test_recursion_error_on_nested_json_returns_recoverable_error(
     assert res.error_code is _FakePluginResult.RecoverableError
     assert "Malformed or excessively nested configuration JSON" in res.message
     assert target.read_bytes() == orig
+
+
+@pytest.mark.parametrize(
+    "oversized_value",
+    [
+        pytest.param(10**309, id="10**309"),
+        pytest.param(-(10**309), id="-10**309"),
+    ],
+)
+def test_oversized_integer_in_plugin_config_returns_recoverable_error(
+    mock_orca: types.SimpleNamespace,
+    tmp_path: Path,
+    oversized_value: int,
+) -> None:
+    target = tmp_path / "oversized_cfg.gcode"
+    shutil.copyfile(FIXTURES_DIR / "benchy_klipper.gcode", target)
+    orig = target.read_bytes()
+
+    cap = mock_orca.plugin_mod.HullGuardCapability(json.dumps({"solid_flow_mult": oversized_value}))
+    res = cap.execute(mock_orca.Context(_FakeStep.psGCodePostProcess, str(target)))
+    assert res.kind == "failure"
+    assert res.error_code is _FakePluginResult.RecoverableError
+    assert (
+        res.message
+        == "HullGuard recoverable error: solid_flow_mult must be finite and within [0.75, 1.0]"
+    )
+    assert target.read_bytes() == orig
