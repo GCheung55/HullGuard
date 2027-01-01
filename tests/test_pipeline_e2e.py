@@ -655,7 +655,7 @@ class TestSinglePassPreflight:
         )
         src = tmp_path / "weird_ws_offset.gcode"
         out = tmp_path / "weird_ws_offset_out.gcode"
-        src.write_text(gcode_text, encoding="utf-8")
+        src.write_bytes(gcode_text.encode("utf-8"))
 
         cfg = HullGuardConfig(m82_resync_mode="offset_propagate", solid_flow_mult=0.90)
         analysis = analyze_file_pass1(src, cfg, stop_on_sentinel=True)
@@ -675,7 +675,7 @@ class TestSinglePassPreflight:
 
         res = process_gcode_file(src, cfg, output_path=out)
         assert res.status is PipelineStatus.APPLIED
-        actual = out.read_text(encoding="utf-8")
+        actual = out.read_bytes().decode("utf-8")
         assert actual == expected
         assert "E65.00000" in actual
         assert "E70.0" not in actual
@@ -708,7 +708,7 @@ class TestSinglePassPreflight:
         )
         wipe_src = tmp_path / "wipe_ws.gcode"
         wipe_out = tmp_path / "wipe_ws_out.gcode"
-        wipe_src.write_text(wipe_text, encoding="utf-8")
+        wipe_src.write_bytes(wipe_text.encode("utf-8"))
 
         analysis1 = analyze_file_pass1(wipe_src, cfg, stop_on_sentinel=True)
         mults1 = compute_layer_flow_multipliers(analysis1.stats, cfg)
@@ -726,7 +726,7 @@ class TestSinglePassPreflight:
             )
         res1 = process_gcode_file(wipe_src, cfg, output_path=wipe_out)
         assert res1.status is PipelineStatus.APPLIED
-        actual1 = wipe_out.read_text(encoding="utf-8")
+        actual1 = wipe_out.read_bytes().decode("utf-8")
         assert actual1 == expected1
         assert "G92 E61.00000\n" in actual1
         assert "G92 E60.00000\n" not in actual1
@@ -749,7 +749,7 @@ class TestSinglePassPreflight:
         )
         layer_src = tmp_path / "layer_ws.gcode"
         layer_out = tmp_path / "layer_ws_out.gcode"
-        layer_src.write_text(layer_text, encoding="utf-8")
+        layer_src.write_bytes(layer_text.encode("utf-8"))
 
         analysis2 = analyze_file_pass1(layer_src, cfg, stop_on_sentinel=True)
         mults2 = compute_layer_flow_multipliers(analysis2.stats, cfg)
@@ -767,6 +767,6 @@ class TestSinglePassPreflight:
             )
         res2 = process_gcode_file(layer_src, cfg, output_path=layer_out)
         assert res2.status is PipelineStatus.APPLIED
-        actual2 = layer_out.read_text(encoding="utf-8")
+        actual2 = layer_out.read_bytes().decode("utf-8")
         assert actual2 == expected2
         assert "G1 X25 Y0 E28.00000\n" in actual2
