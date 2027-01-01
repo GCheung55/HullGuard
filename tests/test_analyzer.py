@@ -1521,3 +1521,249 @@ class TestAnalyzerRewriterParityIssue106:
         re_dup_stats, re_skip = analyze_stream(dup_out, cfg)
         assert re_skip is None
         assert re_dup_stats[1].solid_infill_e == pytest.approx(18.0, abs=1e-4)
+
+
+class TestRegexFastPath:
+    @pytest.mark.parametrize("fixture_name", ["benchy_klipper.gcode", "benchy_bambu.gcode"])
+    def test_three_way_fixture_equivalence(
+        self, fixture_name: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.analyzer as analyzer_mod
+
+        cfg = HullGuardConfig()
+        lines = (FIXTURES_DIR / fixture_name).read_text(encoding="utf-8").splitlines(keepends=True)
+
+        regex_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+
+        monkeypatch.setattr(analyzer_mod, "_MAX_SAFE_FLOAT_LEN", 0)
+        scanner_result = analyze_stream_with_header(lines, cfg)
+
+        assert regex_result == scanner_result
+        assert regex_result == slow_result
+
+    def test_three_way_equivalence_all_modes_features_and_arcs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hullguard.analyzer as analyzer_mod
+
+        cfg = HullGuardConfig()
+        lines = [
+            "M82\n",
+            "G90\n",
+            # Pre-layer moves (should update position/E without accumulating)
+            "G0 X0 Y0 F9000\n",
+            "G1 X1 Y1 E0.5 F3000\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.2\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X10.5 Y20.25 E1.5 F3000\n",
+            "G1 X15.0 Y20.25 E2.25\n",
+            "G1 X15.0 Y25.25 E2.75\n",  # Y-only move in G90
+            "G1 X15.0 Y25.25 E3.0\n",  # zero XY displacement -> no accumulation
+            "G1 X16.0 Y25.25 E2.5\n",  # M82 retraction (delta_e < 0) -> no accumulation
+            "G1 X17.0 Y25.25 E2.5\n",  # M82 zero delta_e -> no accumulation
+            "G0 X20.0 Y25.25 F9000\n",
+            "G0 X25.0 Y25.25\n",
+            "G0 X30.0 Y25.25 E3.0 F9000\n",  # G0 with E updates in_e only
+            "G2 X30.0 Y25.25 I5.0 J0.0 E4.0 F3000\n",  # full-circle I/J arc
+            "G3 X30.0 Y25.25 R5.0 E4.75\n",  # full-circle R arc
+            "G2 X35.0 Y25.25 I2.5 J-1.25 E5.5 F3000\n",
+            "G3 X40.0 Y25.25 R2.5 E6.25 F3600\n",
+            "G1 X40.0 Y25.25 I5.0 J0.0 E6.5\n",  # G1 with I/J, zero XY -> no accumulation
+            "G1 X40.0 Y25.25 R5.0 E6.6\n",  # G1 with R, zero XY -> no accumulation
+            "G2 X40.0 Y25.25 E6.75\n",  # G2 without I/J/R, zero XY -> no accumulation
+            ";TYPE:Sparse infill\n",
+            "G1 X50.0 Y25.25 E7.75 F3000\n",
+            "G2 X55.0 Y25.25 I2.5 J0.0 E8.5\n",
+            ";TYPE:Bridge\n",
+            "G1 X60.0 Y25.25 E9.25 F2400\n",
+            ";TYPE:Internal bridge\n",
+            "G1 X65.0 Y25.25 E10.0\n",
+            ";TYPE:Top surface\n",
+            "G1 X70.0 Y25.25 E10.75 F2000\n",
+            ";TYPE:Outer wall\n",
+            "G1 X75.0 Y25.25 E11.5 F2400\n",
+            # Switch to G91 (relative XYZ) + M83 (relative E)
+            "G91\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";Z:0.4\n",
+            ";HEIGHT:0.2\n",
+            ";TYPE:Internal solid infill\n",
+            "G1 X5.0 Y0.0 E1.0 F3000\n",
+            "G1 X0.0 Y0.0 E0.5\n",  # relative zero XY -> no accumulation
+            "G2 X0.0 Y0.0 I3.0 J0.0 E0.75 F3000\n",  # relative full-circle I/J
+            "G3 X0.0 Y0.0 R3.0 E0.5\n",  # relative full-circle R
+            "G0 X-5.0 Y2.5 E0.25\n",  # G0 with E updates in_e only
+            # Non-matching lines (comments, tabs, lowercase, leading +, scientific, Z-axis)
+            "G1 X10 Y0 E1.0 ; inline comment\n",
+            "G1\tX5\tY0\tE0.5\n",
+            "G1 x5 y0 e0.5\n",
+            "G1 X+5 Y0 E0.5\n",
+            "G1 X1e1 Y0 E5e-1\n",
+            "G1 X5 Y0 Z0.4 E0.5\n",
+            # Matching lines with CRLF and no trailing newline
+            "G1 X5 Y0 E0.5\r\n",
+            "G1 X5 Y0 E0.5",
+        ]
+
+        regex_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+
+        monkeypatch.setattr(analyzer_mod, "_MAX_SAFE_FLOAT_LEN", 0)
+        scanner_result = analyze_stream_with_header(lines, cfg)
+
+        assert regex_result == scanner_result
+        assert regex_result == slow_result
+        assert len(regex_result.stats) == 2
+
+        layer0, layer1 = regex_result.stats
+        assert layer0.solid_infill_e == pytest.approx(5.5)
+        assert layer0.total_solid_e == pytest.approx(6.25)
+        assert layer0.sparse_infill_e == pytest.approx(1.75)
+        assert layer0.bridge_e == pytest.approx(1.5)
+        assert layer0.internal_bridge_e == pytest.approx(0.75)
+        assert layer0.top_surface_e == pytest.approx(0.75)
+        assert layer1.solid_infill_e == pytest.approx(6.75)
+        assert layer1.total_solid_e == pytest.approx(6.75)
+
+    def test_g91_initial_none_origin_then_g90(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import hullguard.analyzer as analyzer_mod
+
+        cfg = HullGuardConfig()
+        lines = [
+            "G91\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            # First move with cur_x/cur_y == None must start from (0.0, 0.0)
+            "G1 X5.0 Y3.0 E1.0\n",
+            "G90\n",
+            # Absolute move to (5.0, 3.0) has zero XY displacement only if origin was (0.0, 0.0)
+            "G1 X5.0 Y3.0 E2.0\n",
+        ]
+
+        regex_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+
+        monkeypatch.setattr(analyzer_mod, "_MAX_SAFE_FLOAT_LEN", 0)
+        scanner_result = analyze_stream_with_header(lines, cfg)
+
+        assert regex_result == scanner_result
+        assert regex_result == slow_result
+        assert len(regex_result.stats) == 1
+        assert regex_result.stats[0].solid_infill_e == pytest.approx(1.0)
+
+    def test_regex_fast_path_dispatch_and_fallbacks(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import hullguard.analyzer as analyzer_mod
+
+        seen_in_scanner: list[str] = []
+        seen_in_parse_line: list[str] = []
+        real_scanner = analyzer_mod._scan_pass1_motion_params
+        real_parse_line = analyzer_mod.parse_line
+
+        def _spy_scanner(
+            raw_line: str, code_slice: str, last_f_tok: str
+        ) -> tuple[float | None, float | None, float | None, bool, str]:
+            seen_in_scanner.append(raw_line)
+            return real_scanner(raw_line, code_slice, last_f_tok)
+
+        def _spy_parse_line(line: str) -> ParsedLine:
+            seen_in_parse_line.append(line)
+            return real_parse_line(line)
+
+        monkeypatch.setattr(analyzer_mod, "_scan_pass1_motion_params", _spy_scanner)
+        monkeypatch.setattr(analyzer_mod, "parse_line", _spy_parse_line)
+
+        regex_lines = [
+            "G0 X10 Y20\n",
+            "G0 X10.5 Y-20.25 F9000\n",
+            "G0 X12 Y20 E0.5\n",
+            "G1 X15 Y20 E1.0\n",
+            "G1 X20 Y20 E1.5 F3000\n",
+            "G2 X25 Y20 I2.5 J0 E2.0\n",
+            "G2 X25 Y20 I2.5 J-1.5 E2.5 F3000\n",
+            "G3 X30 Y20 R5 E3.0\n",
+            "G3 X30 Y20 R-5.25 E3.5 F3600\r\n",
+            "G1 X35 Y20 E4.0",
+        ]
+        # Length == 199 (just under _MAX_SAFE_FLOAT_LEN) still takes regex fast path
+        long_199 = f"G1 X1.{'0' * 184} Y2 E1.0\n"
+        assert len(long_199) == 199
+        regex_lines.append(long_199)
+
+        # Length == 200 falls back to _scan_pass1_motion_params
+        long_200 = f"G1 X1.{'0' * 185} Y2 E1.0\n"
+        assert len(long_200) == 200
+
+        scanner_fallback_lines = [
+            long_200,
+            "G1 X40 Y20 E1.0 ; inline comment\n",
+            "G1\tX45\tY20\tE1.0\n",
+            "G1  X50 Y20 E1.0\n",
+            "G1 X55 Y20 E1.0 \n",
+            "G1 x60 y20 e1.0\n",
+            "G1 X+65 Y20 E1.0\n",
+            "G1 X7e1 Y2e1 E1e0\n",
+            "G1 X75 Y20 Z0.4 E1.0\n",
+            "G1 Y20 X80 E1.0\n",
+            "G2 X85 Y20 J0 I2.5 E1.0\n",
+            "G2 X86 Y20 I2.5 E1.0\n",
+            "G3 X87 Y20 J2.5 E1.0\n",
+            "G1 X10. Y.5 E1.0\n",
+        ]
+        parse_line_fallback_lines = [
+            "G1 X90 Y20 E1.0*42\n",
+            "g1 X95 Y20 E1.0\n",
+            "  G1 X100 Y20 E1.0\n",
+        ]
+
+        stream = [
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            *regex_lines,
+            *scanner_fallback_lines,
+            *parse_line_fallback_lines,
+        ]
+
+        res = analyze_stream_with_header(stream, HullGuardConfig())
+        assert res.skip_reason is None
+        assert len(res.stats) == 1
+        assert res.stats[0].solid_infill_e == pytest.approx(34.5)
+
+        for line in regex_lines:
+            assert line not in seen_in_scanner
+            assert line not in seen_in_parse_line
+        for line in scanner_fallback_lines:
+            assert line in seen_in_scanner
+            assert line not in seen_in_parse_line
+        for line in parse_line_fallback_lines:
+            assert line not in seen_in_scanner
+            assert line in seen_in_parse_line
+
+    @pytest.mark.parametrize(
+        "overflow_line",
+        [
+            f"G1 X{'9' * 310} Y0 E1.0\n",
+            f"G1 X10 Y{'9' * 310} E1.0\n",
+            f"G1 X10 Y20 E{'9' * 310}\n",
+            f"G1 X10 Y20 E1.0 F{'9' * 310}\n",
+            f"G2 X10 Y20 I{'9' * 310} J0 E1.0\n",
+            f"G3 X10 Y20 R{'9' * 310} E1.0\n",
+            "G1 X1e400 Y0 E1.0\n",
+            "G1 X10 Y20 E1.0 F1e400\n",
+        ],
+    )
+    def test_overflow_and_scientific_non_finite_fall_back_and_raise(
+        self, overflow_line: str
+    ) -> None:
+        prefix = ["M83\n", ";LAYER_CHANGE\n", ";TYPE:Internal solid infill\n"]
+        with pytest.raises(ValueError, match="Non-finite numeric value"):
+            analyze_stream_with_header([*prefix, overflow_line], HullGuardConfig())
+        with pytest.raises(ValueError, match="Non-finite numeric value"):
+            analyze_stream_with_header(
+                _force_slow_path_lines([*prefix, overflow_line]), HullGuardConfig()
+            )

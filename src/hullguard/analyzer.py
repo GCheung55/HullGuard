@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import chain
@@ -34,6 +35,18 @@ _FAST_MOTION_PREFIXES: tuple[str, ...] = (
 )
 _FAST_AXES: frozenset[str] = frozenset("XYEFZIJRxyefzijr")
 _ARC_AXES: frozenset[str] = frozenset("IJRijr")
+# Cap line length well below IEEE-754 float64 overflow (~309 integer digits) and bound regex work.
+_MAX_SAFE_FLOAT_LEN = 200
+# Intentionally narrower than hullguard.parser.FLOAT_PATTERN to match canonical slicer output.
+_NUM_RE = r"-?\d++(?:\.\d++)?"
+_CANONICAL_MOVE_RE: re.Pattern[str] = re.compile(
+    rf"G([0123]) X({_NUM_RE}) Y({_NUM_RE})"
+    rf"(?: (I{_NUM_RE} J{_NUM_RE}|R{_NUM_RE}))?"
+    rf"(?: E({_NUM_RE}))?"
+    rf"(?: F{_NUM_RE})?"
+    r"(?:\r?\n)?\Z",
+    re.ASCII,
+)
 _INF = math.inf
 _NEG_INF = -math.inf
 
@@ -78,6 +91,31 @@ class _LayerAccumulator:
             top_surface_e=self.top_surface_e,
             uses_absolute_e=self.uses_absolute_e,
         )
+
+
+def _accumulate_layer_e(
+    layer: _LayerAccumulator,
+    delta_e: float,
+    is_solid_infill: bool,
+    is_total_solid: bool,
+    is_sparse: bool,
+    is_bridge: bool,
+    is_internal_bridge: bool,
+    is_top_surface: bool,
+) -> None:
+    """Accumulate extruded filament ``delta_e`` into active feature counters on ``layer``."""
+    if is_solid_infill:
+        layer.solid_infill_e += delta_e
+    if is_total_solid:
+        layer.total_solid_e += delta_e
+    if is_sparse:
+        layer.sparse_infill_e += delta_e
+    if is_bridge:
+        layer.bridge_e += delta_e
+    if is_internal_bridge:
+        layer.internal_bridge_e += delta_e
+    if is_top_surface:
+        layer.top_surface_e += delta_e
 
 
 def _scan_pass1_motion_params(
@@ -196,6 +234,10 @@ def analyze_stream_with_header(
 
     _fast_motion_prefixes = _FAST_MOTION_PREFIXES
     _relative_mode = ExtrusionMode.RELATIVE
+    _line_match = _CANONICAL_MOVE_RE.match
+    _float = float
+    _max_safe_float_len = _MAX_SAFE_FLOAT_LEN
+    _accumulate = _accumulate_layer_e
     last_f_tok = ""
 
     cur_x = state.cur_x
@@ -229,6 +271,50 @@ def analyze_stream_with_header(
             if is_thumbnail_end_line(raw_line):
                 in_thumbnail = False
             continue
+
+        if len(raw_line) < _max_safe_float_len:
+            m = _line_match(raw_line)
+            if m is not None:
+                cmd_digit, x_str, y_str, arc_str, e_str = m.groups()
+                rx = _float(x_str)
+                ry = _float(y_str)
+                if xyz_relative:
+                    has_xy_disp = rx != 0.0 or ry != 0.0
+                    cur_x = (cur_x if cur_x is not None else 0.0) + rx
+                    cur_y = (cur_y if cur_y is not None else 0.0) + ry
+                else:
+                    has_xy_disp = cur_x is None or rx != cur_x or cur_y is None or ry != cur_y
+                    cur_x = rx
+                    cur_y = ry
+
+                if e_str is None:
+                    continue
+                re_val = _float(e_str)
+                if is_relative_e:
+                    delta_e = re_val
+                    in_e += re_val
+                else:
+                    delta_e = re_val - in_e
+                    in_e = re_val
+
+                if (
+                    cmd_digit != "0"
+                    and can_accumulate
+                    and current_layer is not None
+                    and delta_e > 0.0
+                    and (has_xy_disp or (arc_str is not None and cmd_digit in ("2", "3")))
+                ):
+                    _accumulate(
+                        current_layer,
+                        delta_e,
+                        is_solid_infill,
+                        is_total_solid,
+                        is_sparse,
+                        is_bridge,
+                        is_internal_bridge,
+                        is_top_surface,
+                    )
+                continue
 
         if raw_line.startswith(_fast_motion_prefixes):
             semi_idx = raw_line.find(";")
@@ -277,18 +363,16 @@ def analyze_stream_with_header(
                     and delta_e > 0.0
                     and (is_arc or has_xy_disp)
                 ):
-                    if is_solid_infill:
-                        current_layer.solid_infill_e += delta_e
-                    if is_total_solid:
-                        current_layer.total_solid_e += delta_e
-                    if is_sparse:
-                        current_layer.sparse_infill_e += delta_e
-                    if is_bridge:
-                        current_layer.bridge_e += delta_e
-                    if is_internal_bridge:
-                        current_layer.internal_bridge_e += delta_e
-                    if is_top_surface:
-                        current_layer.top_surface_e += delta_e
+                    _accumulate(
+                        current_layer,
+                        delta_e,
+                        is_solid_infill,
+                        is_total_solid,
+                        is_sparse,
+                        is_bridge,
+                        is_internal_bridge,
+                        is_top_surface,
+                    )
                 continue
 
         if (
@@ -391,18 +475,16 @@ def analyze_stream_with_header(
             in_e = state.in_e
 
             if can_accumulate and current_layer is not None and step.is_extruding_xy:
-                if is_solid_infill:
-                    current_layer.solid_infill_e += step.delta_e
-                if is_total_solid:
-                    current_layer.total_solid_e += step.delta_e
-                if is_sparse:
-                    current_layer.sparse_infill_e += step.delta_e
-                if is_bridge:
-                    current_layer.bridge_e += step.delta_e
-                if is_internal_bridge:
-                    current_layer.internal_bridge_e += step.delta_e
-                if is_top_surface:
-                    current_layer.top_surface_e += step.delta_e
+                _accumulate(
+                    current_layer,
+                    step.delta_e,
+                    is_solid_infill,
+                    is_total_solid,
+                    is_sparse,
+                    is_bridge,
+                    is_internal_bridge,
+                    is_top_surface,
+                )
             continue
 
         state.cur_x = cur_x
