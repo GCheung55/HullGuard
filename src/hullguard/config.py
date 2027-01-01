@@ -68,7 +68,10 @@ def _validate_int(name: str, value: Any, low: int, high: int) -> int:
 def _validate_float(name: str, value: Any, low: float, high: float) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a finite number, got {type(value).__name__}")
-    fval = float(value)
+    try:
+        fval = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite and within [{low}, {high}]") from exc
     if not math.isfinite(fval):
         raise ValueError(f"{name} must be finite, got {value!r}")
     if fval < low or fval > high:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.metadata
+import json
 import os
 import runpy
 import shutil
@@ -15,6 +16,7 @@ import pytest
 
 from hullguard import __version__
 from hullguard.cli import main as cli_main
+from tests._helpers import FIXTURES_DIR
 
 
 @pytest.mark.parametrize("flag", ["--version", "-V"])
@@ -98,3 +100,26 @@ def test_console_script_entrypoint_version() -> None:
     assert proc.returncode == 0
     assert proc.stdout.strip() == f"hullguard {__version__}"
     assert proc.stderr == ""
+
+
+@pytest.mark.parametrize("oversized_value", [10**309, -(10**309)])
+def test_cli_main_oversized_integer_in_config_returns_clean_error(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    oversized_value: int,
+) -> None:
+    cfg_path = tmp_path / "oversized.json"
+    cfg_path.write_text(json.dumps({"solid_flow_mult": oversized_value}), encoding="utf-8")
+
+    rc = cli_main(
+        ["--config", str(cfg_path), "--inspect", str(FIXTURES_DIR / "benchy_klipper.gcode")]
+    )
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert captured.out == ""
+    assert "hullguard error:" in captured.err
+    assert "solid_flow_mult" in captured.err
+    assert "must be finite and within" in captured.err
+    assert "Traceback" not in captured.err
+    assert "OverflowError" not in captured.err
+    assert "0000000000" not in captured.err

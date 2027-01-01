@@ -122,6 +122,26 @@ def test_float_fields_reject_non_finite_bool_and_wrong_types(
         HullGuardConfig(**{field_name: bad_value})  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "min_solid_e_mm",
+        "solid_jump_ratio",
+        "min_prev_sparse_e_mm",
+        "solid_flow_mult",
+    ],
+)
+@pytest.mark.parametrize("oversized_value", [10**309, -(10**309)])
+def test_float_fields_reject_oversized_integers_with_bounded_value_error(
+    field_name: str, oversized_value: int
+) -> None:
+    with pytest.raises(ValueError, match="must be finite and within") as exc_info:
+        HullGuardConfig.from_mapping({field_name: oversized_value})
+    message = str(exc_info.value)
+    assert field_name in message
+    assert "0000000000" not in message
+
+
 @pytest.mark.parametrize("field_name", ["propagate_layers"])
 @pytest.mark.parametrize("bad_value", [True, False, 1.0, 1.5, "1", None])
 def test_int_fields_reject_bool_float_and_wrong_types(field_name: str, bad_value: object) -> None:
