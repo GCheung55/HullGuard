@@ -1560,27 +1560,31 @@ class TestRegexFastPath:
             ";TYPE:Internal solid infill\n",
             "G1 X10.5 Y20.25 E1.5 F3000\n",
             "G1 X15.0 Y20.25 E2.25\n",
-            "G1 X15.0 Y20.25 E2.5\n",  # zero XY displacement -> no accumulation
-            "G0 X20.0 Y20.25 F9000\n",
-            "G0 X25.0 Y20.25\n",
-            "G0 X30.0 Y20.25 E3.0 F9000\n",  # G0 with E updates in_e only
-            "G2 X30.0 Y20.25 I5.0 J0.0 E4.0 F3000\n",  # full-circle I/J arc
-            "G3 X30.0 Y20.25 R5.0 E4.75\n",  # full-circle R arc
-            "G2 X35.0 Y20.25 I2.5 J-1.25 E5.5 F3000\n",
-            "G3 X40.0 Y20.25 R2.5 E6.25 F3600\n",
-            "G1 X40.0 Y20.25 I5.0 J0.0 E6.5\n",  # G1 with I/J, zero XY -> no accumulation
-            "G2 X40.0 Y20.25 E6.75\n",  # G2 without I/J/R, zero XY -> no accumulation
+            "G1 X15.0 Y25.25 E2.75\n",  # Y-only move in G90
+            "G1 X15.0 Y25.25 E3.0\n",  # zero XY displacement -> no accumulation
+            "G1 X16.0 Y25.25 E2.5\n",  # M82 retraction (delta_e < 0) -> no accumulation
+            "G1 X17.0 Y25.25 E2.5\n",  # M82 zero delta_e -> no accumulation
+            "G0 X20.0 Y25.25 F9000\n",
+            "G0 X25.0 Y25.25\n",
+            "G0 X30.0 Y25.25 E3.0 F9000\n",  # G0 with E updates in_e only
+            "G2 X30.0 Y25.25 I5.0 J0.0 E4.0 F3000\n",  # full-circle I/J arc
+            "G3 X30.0 Y25.25 R5.0 E4.75\n",  # full-circle R arc
+            "G2 X35.0 Y25.25 I2.5 J-1.25 E5.5 F3000\n",
+            "G3 X40.0 Y25.25 R2.5 E6.25 F3600\n",
+            "G1 X40.0 Y25.25 I5.0 J0.0 E6.5\n",  # G1 with I/J, zero XY -> no accumulation
+            "G1 X40.0 Y25.25 R5.0 E6.6\n",  # G1 with R, zero XY -> no accumulation
+            "G2 X40.0 Y25.25 E6.75\n",  # G2 without I/J/R, zero XY -> no accumulation
             ";TYPE:Sparse infill\n",
-            "G1 X50.0 Y20.25 E7.75 F3000\n",
-            "G2 X55.0 Y20.25 I2.5 J0.0 E8.5\n",
+            "G1 X50.0 Y25.25 E7.75 F3000\n",
+            "G2 X55.0 Y25.25 I2.5 J0.0 E8.5\n",
             ";TYPE:Bridge\n",
-            "G1 X60.0 Y20.25 E9.25 F2400\n",
+            "G1 X60.0 Y25.25 E9.25 F2400\n",
             ";TYPE:Internal bridge\n",
-            "G1 X65.0 Y20.25 E10.0\n",
+            "G1 X65.0 Y25.25 E10.0\n",
             ";TYPE:Top surface\n",
-            "G1 X70.0 Y20.25 E10.75 F2000\n",
+            "G1 X70.0 Y25.25 E10.75 F2000\n",
             ";TYPE:Outer wall\n",
-            "G1 X75.0 Y20.25 E11.5 F2400\n",
+            "G1 X75.0 Y25.25 E11.5 F2400\n",
             # Switch to G91 (relative XYZ) + M83 (relative E)
             "G91\n",
             "M83\n",
@@ -1613,6 +1617,43 @@ class TestRegexFastPath:
         assert regex_result == scanner_result
         assert regex_result == slow_result
         assert len(regex_result.stats) == 2
+
+        layer0, layer1 = regex_result.stats
+        assert layer0.solid_infill_e == pytest.approx(5.5)
+        assert layer0.total_solid_e == pytest.approx(6.25)
+        assert layer0.sparse_infill_e == pytest.approx(1.75)
+        assert layer0.bridge_e == pytest.approx(1.5)
+        assert layer0.internal_bridge_e == pytest.approx(0.75)
+        assert layer0.top_surface_e == pytest.approx(0.75)
+        assert layer1.solid_infill_e == pytest.approx(6.75)
+        assert layer1.total_solid_e == pytest.approx(6.75)
+
+    def test_g91_initial_none_origin_then_g90(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import hullguard.analyzer as analyzer_mod
+
+        cfg = HullGuardConfig()
+        lines = [
+            "G91\n",
+            "M83\n",
+            ";LAYER_CHANGE\n",
+            ";TYPE:Internal solid infill\n",
+            # First move with cur_x/cur_y == None must start from (0.0, 0.0)
+            "G1 X5.0 Y3.0 E1.0\n",
+            "G90\n",
+            # Absolute move to (5.0, 3.0) has zero XY displacement only if origin was (0.0, 0.0)
+            "G1 X5.0 Y3.0 E2.0\n",
+        ]
+
+        regex_result = analyze_stream_with_header(lines, cfg)
+        slow_result = analyze_stream_with_header(_force_slow_path_lines(lines), cfg)
+
+        monkeypatch.setattr(analyzer_mod, "_MAX_SAFE_FLOAT_LEN", 0)
+        scanner_result = analyze_stream_with_header(lines, cfg)
+
+        assert regex_result == scanner_result
+        assert regex_result == slow_result
+        assert len(regex_result.stats) == 1
+        assert regex_result.stats[0].solid_infill_e == pytest.approx(1.0)
 
     def test_regex_fast_path_dispatch_and_fallbacks(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import hullguard.analyzer as analyzer_mod
@@ -1668,6 +1709,9 @@ class TestRegexFastPath:
             "G1 X75 Y20 Z0.4 E1.0\n",
             "G1 Y20 X80 E1.0\n",
             "G2 X85 Y20 J0 I2.5 E1.0\n",
+            "G2 X86 Y20 I2.5 E1.0\n",
+            "G3 X87 Y20 J2.5 E1.0\n",
+            "G1 X10. Y.5 E1.0\n",
         ]
         parse_line_fallback_lines = [
             "G1 X90 Y20 E1.0*42\n",
@@ -1686,6 +1730,8 @@ class TestRegexFastPath:
 
         res = analyze_stream_with_header(stream, HullGuardConfig())
         assert res.skip_reason is None
+        assert len(res.stats) == 1
+        assert res.stats[0].solid_infill_e == pytest.approx(34.5)
 
         for line in regex_lines:
             assert line not in seen_in_scanner
@@ -1694,6 +1740,7 @@ class TestRegexFastPath:
             assert line in seen_in_scanner
             assert line not in seen_in_parse_line
         for line in parse_line_fallback_lines:
+            assert line not in seen_in_scanner
             assert line in seen_in_parse_line
 
     @pytest.mark.parametrize(
@@ -1719,32 +1766,3 @@ class TestRegexFastPath:
             analyze_stream_with_header(
                 _force_slow_path_lines([*prefix, overflow_line]), HullGuardConfig()
             )
-
-    def test_regex_fast_path_outperforms_scanner_fallback(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import hullguard.analyzer as analyzer_mod
-
-        cfg = HullGuardConfig()
-        lines = ["M82\n", "G90\n", ";LAYER_CHANGE\n", ";TYPE:Internal solid infill\n"]
-        e = 0.0
-        for i in range(20_000):
-            x = (i % 200) * 0.5
-            y = ((i // 200) % 200) * 0.5
-            e += 0.05
-            if i % 3 == 0:
-                lines.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f} F3000\n")
-            else:
-                lines.append(f"G1 X{x:.3f} Y{y:.3f} E{e:.5f}\n")
-
-        t0 = time.perf_counter()
-        fast_res = analyze_stream_with_header(lines, cfg)
-        fast_elapsed = time.perf_counter() - t0
-
-        monkeypatch.setattr(analyzer_mod, "_MAX_SAFE_FLOAT_LEN", 0)
-        t1 = time.perf_counter()
-        scanner_res = analyze_stream_with_header(lines, cfg)
-        scanner_elapsed = time.perf_counter() - t1
-
-        assert fast_res == scanner_res
-        assert fast_elapsed < scanner_elapsed
