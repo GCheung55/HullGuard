@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Repository-side Codecov configuration ([`codecov.yml`](codecov.yml)) enforcing `require_ci_to_pass: true`, `informational: true` project/patch checks (`target: auto`, `threshold: 1%`), and explicit PR comment settings ([#48](https://github.com/GCheung55/HullGuard/issues/48)).
 
 ### Changed
+- Updated `HullGuardCapability.get_name()` in [`src/hullguard/orca_plugin.py`](src/hullguard/orca_plugin.py) from `"HullGuard - Post Processor"` to `"HullGuard - Post-Processor"` along with matching tests and documentation.
 - Updated [`.github/workflows/ci.yml`](.github/workflows/ci.yml) `test-and-build` job to check out full history (`fetch-depth: 0`), pass `disable_search: true` alongside `files: coverage.xml`, retain `fail_ci_if_error: false`, and run Codecov upload at the end of the job ([#48](https://github.com/GCheung55/HullGuard/issues/48)).
 
 ### Fixed
